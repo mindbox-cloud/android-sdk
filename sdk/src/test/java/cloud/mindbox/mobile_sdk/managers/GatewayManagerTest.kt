@@ -18,8 +18,11 @@ import io.mockk.verify
 import io.mockk.slot
 import cloud.mindbox.mobile_sdk.models.MindboxError
 import cloud.mindbox.mobile_sdk.models.MindboxRequest
+import cloud.mindbox.mobile_sdk.BuildConfig
 import cloud.mindbox.mobile_sdk.models.Configuration
+import cloud.mindbox.mobile_sdk.models.getUserAgent
 import cloud.mindbox.mobile_sdk.models.Event
+import cloud.mindbox.mobile_sdk.models.IntegrationFrameworkHeader
 import cloud.mindbox.mobile_sdk.models.EventType
 import cloud.mindbox.mobile_sdk.network.MindboxServiceGenerator
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
@@ -69,6 +72,7 @@ class GatewayManagerTest {
         mockkObject(MindboxPreferences)
         every { MindboxPreferences.deviceUuid } returns "test-device-uuid-123"
         every { MindboxPreferences.operationsDomainFromConfig } returns null
+        every { MindboxPreferences.integrationFramework } returns null
     }
 
     @After
@@ -722,5 +726,80 @@ class GatewayManagerTest {
         job.join()
 
         assertTrue(queuedWebViewContentRequest().isCanceled)
+    }
+
+    private val integrationFrameworkHeader = "Mindbox-Integration-Framework"
+
+    private fun trackVisitRequest(): MindboxRequest =
+        sentRequest(mockConfiguration, Event(eventType = EventType.TrackVisit, body = "{}"))!!
+
+    @Test
+    fun `track visit carries the integration framework passed by a wrapper`() {
+        every { MindboxPreferences.integrationFramework } returns "flutter/3.47.8; mindbox-flutter/2.16.0"
+
+        assertEquals("flutter/3.47.8; mindbox-flutter/2.16.0", trackVisitRequest().headers[integrationFrameworkHeader])
+    }
+
+    @Test
+    fun `track visit of an app without a wrapper carries native with the kotlin version`() {
+        every { MindboxPreferences.integrationFramework } returns null
+
+        assertEquals("native; kotlin/${KotlinVersion.CURRENT}", trackVisitRequest().headers[integrationFrameworkHeader])
+    }
+
+    @Test
+    fun `track visit carries invalid when the stored value is out of the format`() {
+        every { MindboxPreferences.integrationFramework } returns "react-native/0.85.0\nX: y"
+
+        assertEquals("invalid", trackVisitRequest().headers[integrationFrameworkHeader])
+    }
+
+    @Test
+    fun `track visit is still sent without the integration framework header when building the header fails`() {
+        mockkObject(IntegrationFrameworkHeader)
+        try {
+            every { IntegrationFrameworkHeader.valueOf(any(), any()) } throws IllegalStateException("header cannot be built")
+
+            val headers = trackVisitRequest().headers
+
+            assertNull(headers[integrationFrameworkHeader])
+            assertEquals(5, headers.size)
+        } finally {
+            unmockkObject(IntegrationFrameworkHeader)
+        }
+    }
+
+    @Test
+    fun `track visit keeps the headers every request carries`() {
+        val headers = trackVisitRequest().headers
+
+        assertEquals("Android-SDK", headers["Mindbox-Integration"])
+        assertEquals(BuildConfig.VERSION_NAME, headers["Mindbox-Integration-Version"])
+        assertEquals(mockConfiguration.getUserAgent(), headers["User-Agent"])
+        assertEquals("application/json; charset=utf-8", headers["Content-Type"])
+        assertEquals("application/json", headers["Accept"])
+    }
+
+    @Test
+    fun `events other than track visit carry no integration framework header`() {
+        every { MindboxPreferences.integrationFramework } returns "flutter/3.47.8; mindbox-flutter/2.16.0"
+        val otherEventTypes = listOf(
+            EventType.AppInstalled,
+            EventType.AppInstalledWithoutCustomer,
+            EventType.AppInfoUpdated,
+            EventType.AppKeepalive,
+            EventType.AppTrackingIdsUpdated,
+            EventType.AppTrackingKeepalive,
+            EventType.PushClicked,
+            EventType.AsyncOperation("Operation.Async"),
+            EventType.SyncOperation("Operation.Sync"),
+        )
+
+        otherEventTypes.forEach { eventType ->
+            val request = sentRequest(mockConfiguration, Event(eventType = eventType, body = idsBody))!!
+
+            assertNull("$eventType", request.headers[integrationFrameworkHeader])
+            assertEquals("$eventType", 5, request.headers.size)
+        }
     }
 }
