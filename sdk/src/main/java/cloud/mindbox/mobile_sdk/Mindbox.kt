@@ -442,17 +442,44 @@ public object Mindbox : MindboxLog {
     }
 
     /**
-     * Creates and deliveries event of "Push delivered". Recommended call this method from
-     * background thread.
+     * Does not confirm the delivery of a push: the confirmation needs the whole push.
+     * Use `onPushReceived(context, message)` instead.
      *
-     * Use this method only if you have custom push handling you don't use [Mindbox.handleRemoteMessage].
-     * You must not call it otherwise.
+     * @param context is not used
+     * @param uniqKey is not used
+     */
+    @Deprecated(
+        message = "The delivery is not confirmed by the unique key. Pass the whole push: onPushReceived(context, message)",
+        level = DeprecationLevel.ERROR,
+    )
+    public fun onPushReceived(context: Context, uniqKey: String) {
+        mindboxLogE("onPushReceived(context, uniqKey) does not confirm the delivery. Pass the whole push: onPushReceived(context, message)")
+    }
+
+    /**
+     * Confirms the delivery of a Mindbox push notification that the app shows itself.
+     *
+     * Call it in `onMessageReceived` of your push service. Do not call it for a push shown with
+     * [Mindbox.handleRemoteMessage]: that method confirms the delivery itself.
+     * The method does not wait for the network and can be called from any thread.
      *
      * @param context used to initialize the main tools
-     * @param uniqKey - unique identifier of push notification
+     * @param message the push as received from Firebase, HMS or RuStore: the SDK times the delivery attempts
+     * by its push service.
      */
-    public fun onPushReceived(context: Context, uniqKey: String): Unit =
-        onPushReceived(context = context, uniqKey = uniqKey, deliveredUrl = null, provider = null)
+    public fun onPushReceived(context: Context, message: Any): Unit = loggingRunCatching {
+        val applicationContext = context.applicationContext
+        val (remoteMessage, provider) = convertRemoteMessage(applicationContext, message) ?: run {
+            mindboxLogI("onPushReceived. The message is not recognized as a Mindbox push: ${message.javaClass.name}")
+            return@loggingRunCatching
+        }
+        onPushReceived(
+            context = applicationContext,
+            uniqKey = remoteMessage.uniqueKey,
+            deliveredUrl = DeliveredUrl.of(remoteMessage.deliveredUrl),
+            provider = provider,
+        )
+    }
 
     internal fun onPushReceived(
         context: Context,
@@ -1124,24 +1151,11 @@ public object Mindbox : MindboxLog {
             logI("Cannot handle null message")
             return@loggingRunCatching false
         }
-        val pushConverters = pushServiceRegistry.resolveHandlers(context)
-        if (pushConverters.isEmpty()) {
-            logW("No push converters found")
-        }
-        var provider: String? = null
-        val convertedMessage = when (message) {
-            is MindboxRemoteMessage -> message
-            else -> pushConverters.firstNotNullOfOrNull { handler ->
-                handler.convertToRemoteMessage(message)
-                    ?.also { provider = handler.notificationProvider }
-            }
-        }
-        if (convertedMessage == null) {
-            logW("Cannot convert message: $message")
+        val (convertedMessage, provider) = convertRemoteMessage(context, message) ?: run {
+            logW("Cannot convert message: ${message.javaClass.name}")
             return@loggingRunCatching false
-        } else {
-            logI("Try to handle converted message: $convertedMessage")
         }
+        logI("Try to handle converted message: $convertedMessage")
 
         runBlocking(mindboxScope.coroutineContext) {
             PushNotificationManager.handleRemoteMessage(
@@ -1155,6 +1169,19 @@ public object Mindbox : MindboxLog {
                 activities = activities,
                 defaultActivity = defaultActivity,
             )
+        }
+    }
+
+    private fun convertRemoteMessage(context: Context, message: Any): Pair<MindboxRemoteMessage, String?>? {
+        val handlers = pushServiceRegistry.resolveHandlers(context)
+        if (message is MindboxRemoteMessage) return message to null
+        if (handlers.isEmpty()) {
+            logW("No push converters found")
+        }
+        return handlers.firstNotNullOfOrNull { handler ->
+            handler.convertToRemoteMessage(message)?.let { converted ->
+                converted to handler.notificationProvider
+            }
         }
     }
 
