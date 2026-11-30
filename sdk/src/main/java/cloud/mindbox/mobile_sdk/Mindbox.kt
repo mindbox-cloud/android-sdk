@@ -661,6 +661,7 @@ public object Mindbox : MindboxLog {
             InitializeLock.await(InitializeLock.State.MIGRATION)
             val checkResult = checkConfig(configuration)
             val validatedConfiguration = validateConfiguration(configuration)
+            MindboxPreferences.integrationFramework = configuration.integrationFramework
             DbManager.saveConfigurations(Configuration(configuration))
             MindboxPreferences.shouldCollectTrackingIds =
                 !validatedConfiguration.disableTrackingIds

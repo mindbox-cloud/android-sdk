@@ -290,6 +290,7 @@ internal class GatewayManager(
                     if (isOnTrackingHost) refusedByTrackingHost.add(event.transactionId)
                     onVolleyError(volleyError)
                 },
+                additionalHeaders = buildEventHeaders(event.eventType),
             ).apply {
                 setShouldCache(false)
                 val timeout = if (isOnTrackingHost) TRACKING_HOST_TIMEOUT_DELAY else TIMEOUT_DELAY
@@ -341,6 +342,26 @@ internal class GatewayManager(
                 },
             )
         }
+    }
+
+    private fun buildEventHeaders(eventType: EventType): Map<String, String> = when (eventType) {
+        is EventType.TrackVisit -> loggingRunCatching(emptyMap()) {
+            mapOf(
+                IntegrationFrameworkHeader.NAME to
+                    IntegrationFrameworkHeader.valueOf(MindboxPreferences.integrationFramework),
+            )
+        }
+
+        is EventType.AppInstalled,
+        is EventType.AppInstalledWithoutCustomer,
+        is EventType.AppInfoUpdated,
+        is EventType.AppKeepalive,
+        is EventType.AppTrackingIdsUpdated,
+        is EventType.AppTrackingKeepalive,
+        is EventType.PushClicked,
+        is EventType.AsyncOperation,
+        is EventType.SyncOperation,
+        -> emptyMap()
     }
 
     private fun getRequestType(eventType: EventType): Int = when (eventType) {

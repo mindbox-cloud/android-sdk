@@ -23,6 +23,7 @@ internal data class MindboxRequest(
     val jsonRequest: JSONObject? = null,
     val listener: Response.Listener<JSONObject>? = null,
     val errorsListener: Response.ErrorListener? = null,
+    val additionalHeaders: Map<String, String> = emptyMap(),
 ) : JsonObjectRequest(methodType, fullUrl, jsonRequest, listener, errorsListener) {
 
     companion object {
@@ -57,7 +58,7 @@ internal data class MindboxRequest(
 
     override fun toString(): String = "MindboxRequest(methodType=$methodType, fullUrl=$fullUrl)"
 
-    override fun getHeaders(): MutableMap<String, String> = buildHeaders(configuration)
+    override fun getHeaders(): MutableMap<String, String> = buildHeaders(configuration).apply { putAll(additionalHeaders) }
 
     // Logging responses
     override fun parseNetworkResponse(response: NetworkResponse?): Response<JSONObject> {

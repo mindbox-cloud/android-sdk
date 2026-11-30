@@ -43,6 +43,7 @@ internal object MindboxPreferences {
     private const val KEY_EMBEDDED_BLOCK_PLACE_RECORDS = "key_embedded_block_place_records"
     private const val KEY_SHOULD_COLLECT_TRACKING_IDS = "key_should_collect_tracking_ids"
     private const val KEY_LAST_SENT_TRACKING_IDS = "key_last_sent_tracking_ids"
+    private const val KEY_INTEGRATION_FRAMEWORK = "key_integration_framework"
 
     private val prefScope = CoroutineScope(Dispatchers.Default)
 
@@ -310,6 +311,16 @@ internal object MindboxPreferences {
         set(value) {
             loggingRunCatching {
                 SharedPreferencesManager.put(KEY_OPERATIONS_DOMAIN_FROM_CONFIG, value)
+            }
+        }
+
+    var integrationFramework: String?
+        get() = loggingRunCatching(defaultValue = null) {
+            SharedPreferencesManager.getString(KEY_INTEGRATION_FRAMEWORK)
+        }
+        set(value) {
+            loggingRunCatching {
+                SharedPreferencesManager.put(KEY_INTEGRATION_FRAMEWORK, value)
             }
         }
 
