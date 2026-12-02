@@ -453,6 +453,10 @@ public object Mindbox : MindboxLog {
         level = DeprecationLevel.ERROR,
     )
     public fun onPushReceived(context: Context, uniqKey: String) {
+        logUniqueKeyNotConfirmed()
+    }
+
+    private fun logUniqueKeyNotConfirmed() {
         mindboxLogE("onPushReceived(context, uniqKey) does not confirm the delivery. Pass the whole push: onPushReceived(context, message)")
     }
 
@@ -462,12 +466,24 @@ public object Mindbox : MindboxLog {
      * Call it in `onMessageReceived` of your push service. Do not call it for a push shown with
      * [Mindbox.handleRemoteMessage]: that method confirms the delivery itself.
      * The method does not wait for the network and can be called from any thread.
+     * A push received when the notifications of the app are turned off or not allowed yet, or when the channel
+     * [channelId] or its group is turned off, is not confirmed.
      *
      * @param context used to initialize the main tools
      * @param message the push as received from Firebase, HMS or RuStore: the SDK times the delivery attempts
      * by its push service.
+     * @param channelId the id of the channel the app shows the push in. Without it, only the notifications
+     * of the app are checked. If the channel is not created yet, the delivery is confirmed.
      */
-    public fun onPushReceived(context: Context, message: Any): Unit = loggingRunCatching {
+    public fun onPushReceived(
+        context: Context,
+        message: Any,
+        channelId: String? = null,
+    ): Unit = loggingRunCatching {
+        if (message is String) {
+            logUniqueKeyNotConfirmed()
+            return@loggingRunCatching
+        }
         val applicationContext = context.applicationContext
         val (remoteMessage, provider) = convertRemoteMessage(applicationContext, message) ?: run {
             mindboxLogI("onPushReceived. The message is not recognized as a Mindbox push: ${message.javaClass.name}")
@@ -478,6 +494,7 @@ public object Mindbox : MindboxLog {
             uniqKey = remoteMessage.uniqueKey,
             deliveredUrl = DeliveredUrl.of(remoteMessage.deliveredUrl),
             provider = provider,
+            channelId = channelId,
         )
     }
 
@@ -486,17 +503,22 @@ public object Mindbox : MindboxLog {
         uniqKey: String,
         deliveredUrl: DeliveredUrl?,
         provider: String?,
+        channelId: String?,
     ): Unit = LoggingExceptionHandler.runCatching {
         initComponents(context)
         val receivedAt = timeProvider.currentTimestamp()
         mindboxLogD("onPushReceived. uniqKey: $uniqKey, hasDeliveredUrl: ${deliveredUrl != null}")
         deliveredUrl?.let { url ->
-            MindboxEventManager.pushDelivered(
-                context = context,
-                deliveredUrl = url,
-                provider = provider,
-                receivedAt = receivedAt,
-            )
+            if (PushNotificationManager.canShowNotification(context, channelId)) {
+                MindboxEventManager.pushDelivered(
+                    context = context,
+                    deliveredUrl = url,
+                    provider = provider,
+                    receivedAt = receivedAt,
+                )
+            } else {
+                mindboxLogI("onPushReceived. The delivery is not confirmed: the push will not be shown. uniqKey: $uniqKey")
+            }
         }
 
         if (!MindboxPreferences.isFirstInitialize) {
@@ -1110,6 +1132,9 @@ public object Mindbox : MindboxLog {
 
     /**
      * Handles only Mindbox notification message from [HmsMessageService], [FirebaseMessageService], [RuStoreMessagingService].
+     *
+     * A push received when the notifications of the app are turned off or not allowed yet, or when the channel
+     * [channelId] or its group is turned off, is not confirmed as delivered.
      *
      * @param context context used for Mindbox initializing and push notification showing
      * @param message the [MindboxRemoteMessage] received from Firebase, HMS, RuStore

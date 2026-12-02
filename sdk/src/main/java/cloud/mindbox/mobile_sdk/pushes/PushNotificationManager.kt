@@ -56,6 +56,24 @@ internal object PushNotificationManager {
         NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
+    internal fun canShowNotification(
+        context: Context,
+        channelId: String?,
+    ): Boolean = loggingRunCatching(defaultValue = true) {
+        val manager = NotificationManagerCompat.from(context)
+        val channel = channelId?.let(manager::getNotificationChannelCompat)
+        val turnedOff = when {
+            !manager.areNotificationsEnabled() -> "the app"
+            channel == null -> null
+            channel.importance == NotificationManagerCompat.IMPORTANCE_NONE -> "the channel ${channel.id}"
+            channel.group?.let(manager::getNotificationChannelGroupCompat)?.isBlocked == true ->
+                "the group ${channel.group} of the channel ${channel.id}"
+            else -> null
+        }
+        turnedOff?.let { mindboxLogI("Notifications of $it are turned off") }
+        turnedOff == null
+    }
+
     private fun isNotificationActive(
         notificationManager: NotificationManager,
         notificationId: Int,
@@ -81,6 +99,7 @@ internal object PushNotificationManager {
             uniqKey = remoteMessage.uniqueKey,
             deliveredUrl = DeliveredUrl.of(remoteMessage.deliveredUrl),
             provider = provider,
+            channelId = channelId,
         )
 
         tryNotifyRemoteMessage(
