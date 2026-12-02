@@ -104,8 +104,43 @@ jobs:
         with:
           packages: 'platform-tools'
 
+      - name: read the Robolectric version
+        id: robolectric
+        run: |
+          version=$(sed -n 's/^robolectric *= *"\([^"]*\)".*/\1/p' gradle/libs.versions.toml)
+          [ -n "$version" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: restore the Robolectric images
+        id: restore-robolectric-images
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ steps.robolectric.outputs.version }}
+          restore-keys: robolectric-${{ steps.robolectric.outputs.version }}-
+
       - name: unit tests with coverage
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest :koverHtmlReportCoverage
+
+      - name: name the Robolectric images
+        id: robolectric-images
+        if: ${{ !cancelled() && github.ref == 'refs/heads/develop' }}
+        run: |
+          images=~/.m2/repository/org/robolectric/android-all-instrumented
+          jars=""
+          if [ -d "$images" ]; then
+            jars=$(cd "$images" && find . -name '*.jar' | sort)
+          fi
+          if [ -n "$jars" ]; then
+            echo "key=robolectric-${{ steps.robolectric.outputs.version }}-$(sha256sum <<< "$jars" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: save the Robolectric images
+        if: ${{ !cancelled() && steps.robolectric-images.outputs.key != '' && steps.robolectric-images.outputs.key != steps.restore-robolectric-images.outputs.cache-matched-key }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric-images.outputs.key }}
 
       - name: test report
         uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
