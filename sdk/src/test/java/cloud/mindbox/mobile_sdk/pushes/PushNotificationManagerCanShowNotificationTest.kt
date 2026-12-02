@@ -67,7 +67,7 @@ internal class PushNotificationManagerCanShowNotificationTest {
     fun `a push cannot be shown in a channel the user turned off`() {
         createChannel(NotificationManager.IMPORTANCE_NONE)
 
-        assertFalse(PushNotificationManager.canShowNotification(context, CHANNEL_ID))
+        assertCannotBeShown(CHANNEL_ID, turnedOff = "the channel $CHANNEL_ID")
     }
 
     @Test
@@ -75,7 +75,7 @@ internal class PushNotificationManagerCanShowNotificationTest {
         createGroup(isBlocked = true)
         createChannel(NotificationManager.IMPORTANCE_HIGH, groupId = GROUP_ID)
 
-        assertFalse(PushNotificationManager.canShowNotification(context, CHANNEL_ID))
+        assertCannotBeShown(CHANNEL_ID, turnedOff = "the group $GROUP_ID of the channel $CHANNEL_ID")
     }
 
     @Test
@@ -91,8 +91,8 @@ internal class PushNotificationManagerCanShowNotificationTest {
         createChannel(NotificationManager.IMPORTANCE_HIGH)
         shadowOf(notificationManager).setNotificationsEnabled(false)
 
-        assertFalse(PushNotificationManager.canShowNotification(context, CHANNEL_ID))
-        assertFalse(PushNotificationManager.canShowNotification(context, null))
+        assertCannotBeShown(CHANNEL_ID, turnedOff = "the app")
+        assertCannotBeShown(null, turnedOff = "the app")
     }
 
     @Test
@@ -109,7 +109,7 @@ internal class PushNotificationManagerCanShowNotificationTest {
 
         shadowOf(notificationManager).setNotificationsEnabled(false)
 
-        assertFalse(PushNotificationManager.canShowNotification(context, CHANNEL_ID))
+        assertCannotBeShown(CHANNEL_ID, turnedOff = "the app")
     }
 
     @Test
@@ -123,7 +123,7 @@ internal class PushNotificationManagerCanShowNotificationTest {
         notificationManager.deleteNotificationChannel(CHANNEL_ID)
         createChannel(NotificationManager.IMPORTANCE_NONE, groupId = GROUP_ID)
 
-        assertFalse(PushNotificationManager.canShowNotification(context, CHANNEL_ID))
+        assertCannotBeShown(CHANNEL_ID, turnedOff = "the channel $CHANNEL_ID")
     }
 
     @Test
@@ -139,6 +139,12 @@ internal class PushNotificationManagerCanShowNotificationTest {
     private fun assertCanBeShown(channelId: String?) {
         assertTrue(PushNotificationManager.canShowNotification(context, channelId))
         verify(exactly = 0) { MindboxLoggerImpl.e(any(), any(), any()) }
+        verify(exactly = 0) { MindboxLoggerImpl.i(any(), match<String> { it.startsWith("Notifications of") }) }
+    }
+
+    private fun assertCannotBeShown(channelId: String?, turnedOff: String) {
+        assertFalse(PushNotificationManager.canShowNotification(context, channelId))
+        verify { MindboxLoggerImpl.i(any(), "Notifications of $turnedOff are turned off") }
     }
 
     private fun createChannel(importance: Int, groupId: String? = null) {

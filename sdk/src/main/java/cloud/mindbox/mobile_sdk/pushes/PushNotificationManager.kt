@@ -62,19 +62,16 @@ internal object PushNotificationManager {
     ): Boolean = loggingRunCatching(defaultValue = true) {
         val manager = NotificationManagerCompat.from(context)
         val channel = channelId?.let(manager::getNotificationChannelCompat)
-        when {
-            !manager.areNotificationsEnabled() -> turnedOff("the app")
-            channel == null -> true
-            channel.importance == NotificationManagerCompat.IMPORTANCE_NONE -> turnedOff("the channel ${channel.id}")
+        val turnedOff = when {
+            !manager.areNotificationsEnabled() -> "the app"
+            channel == null -> null
+            channel.importance == NotificationManagerCompat.IMPORTANCE_NONE -> "the channel ${channel.id}"
             channel.group?.let(manager::getNotificationChannelGroupCompat)?.isBlocked == true ->
-                turnedOff("the group ${channel.group} of the channel ${channel.id}")
-            else -> true
+                "the group ${channel.group} of the channel ${channel.id}"
+            else -> null
         }
-    }
-
-    private fun turnedOff(notifications: String): Boolean {
-        mindboxLogI("Notifications of $notifications are turned off")
-        return false
+        turnedOff?.let { mindboxLogI("Notifications of $it are turned off") }
+        turnedOff == null
     }
 
     private fun isNotificationActive(
