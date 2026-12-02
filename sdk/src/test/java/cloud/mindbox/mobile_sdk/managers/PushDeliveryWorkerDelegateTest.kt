@@ -712,6 +712,38 @@ class PushDeliveryWorkerDelegateTest {
     }
 
     @Test
+    fun `confirmation accepted by a task while the queue consumes an earlier one starts the next 429 pauses over`() {
+        taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED_THEN_THROTTLED
+        row(isInQueue = true)
+        answers(AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED)
+        every { PushDeliveryWorkManager.enqueueNextQueue(any(), any(), any(), any()) } answers {
+            nextQueueRuns += Triple(secondArg<Long>(), thirdArg<Int>(), arg<Int>(3))
+            taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED
+        }
+
+        runQueue(throttles = 3)
+        runQueue(throttles = nextQueueRuns[0].second)
+
+        assertEquals(listOf(Triple(300_000L, 2, 0), Triple(150_000L, 1, 0)), nextQueueRuns)
+    }
+
+    @Test
+    fun `429 of a task while the queue consumes its success does not start the retry pauses over a second time`() {
+        taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED
+        row(isInQueue = true)
+        failures(2)
+        every { PushDeliveryWorkManager.enqueueNextQueue(any(), any(), any(), any()) } answers {
+            if (nextQueueRuns.isEmpty()) taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED_THEN_THROTTLED
+            nextQueueRuns += Triple(secondArg<Long>(), thirdArg<Int>(), arg<Int>(3))
+        }
+
+        runQueue(failures = 3)
+        runQueue(failures = nextQueueRuns[0].third)
+
+        assertEquals(listOf(Triple(7_500L, 0, 1), Triple(15_000L, 0, 2)), nextQueueRuns)
+    }
+
+    @Test
     fun `confirmation rejected by a task does not start the retry pauses of the queue over`() {
         row(id = 1L)
         answers(AsyncEventSendResult.DISCARDED)
@@ -734,6 +766,18 @@ class PushDeliveryWorkerDelegateTest {
 
         assertEquals(listOf(2L), rows.keys.toList())
         assertEquals(listOf(Triple(60_000L, 0, 4)), nextQueueRuns)
+    }
+
+    @Test
+    fun `run that only drops rows older than half a year starts the next run at once with the pause counts kept`() {
+        (1L..20L).forEach { row(id = it, isInQueue = true, receivedAfter = -HALF_YEAR) }
+        row(id = 21L, isInQueue = true, attempts = 5)
+
+        runQueue(throttles = 2, failures = 3)
+
+        coVerify(exactly = 0) { pushDeliveredManager.send(any(), any()) }
+        assertEquals(listOf(21L), rows.keys.toList())
+        assertEquals(listOf(Triple(0L, 2, 3)), nextQueueRuns)
     }
 
     @Test
