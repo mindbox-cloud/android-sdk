@@ -667,6 +667,42 @@ class MindboxTest {
     }
 
     @Test
+    fun `handled push that cannot be shown in its channel queues no confirmation and is still passed on to be shown`() = runTest {
+        stubPushReceipt()
+        every { PushNotificationManager.canShowNotification(any(), "channel") } returns false
+
+        assertTrue(handlePush(deliveredUrl = "https://mbx.ru/d"))
+
+        verify(exactly = 0) { MindboxEventManager.pushDelivered(any(), any(), any(), any()) }
+        coVerify(exactly = 1) {
+            PushNotificationManager.tryNotifyRemoteMessage(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test
+    fun `onPushReceived queues no confirmation when the app cannot show notifications and still requests an app info update`() {
+        stubPushReceipt()
+        every { MindboxPreferences.isFirstInitialize } returns false
+        coEvery { Mindbox.updateAppInfo(any(), any()) } just runs
+        every { PushNotificationManager.canShowNotification(any(), null) } returns false
+
+        Mindbox.onPushReceived(context, remoteMessage(deliveredUrl = "https://mbx.ru/d/key/hash?sig=1"))
+
+        verify(exactly = 0) { MindboxEventManager.pushDelivered(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { Mindbox.updateAppInfo(any(), null) }
+    }
+
+    @Test
+    fun `onPushReceived queues no confirmation when the push cannot be shown in the channel passed by the app`() {
+        stubPushReceipt()
+        every { PushNotificationManager.canShowNotification(any(), "channel") } returns false
+
+        Mindbox.onPushReceived(context, remoteMessage(deliveredUrl = "https://mbx.ru/d/key/hash?sig=1"), "channel")
+
+        verify(exactly = 0) { MindboxEventManager.pushDelivered(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `onPushReceived with a MindboxRemoteMessage queues its confirmation without a provider`() {
         stubPushReceipt()
 
@@ -751,6 +787,20 @@ class MindboxTest {
     }
 
     @Test
+    fun `onPushReceived by unique key with a channel only logs an error`() {
+        stubPushReceipt()
+        every { MindboxPreferences.isFirstInitialize } returns false
+        coEvery { Mindbox.updateAppInfo(any(), any()) } just runs
+
+        Mindbox.onPushReceived(context, "push-key", "channel")
+
+        verify(exactly = 1) { MindboxLoggerImpl.e(any(), match<String> { it.contains("does not confirm the delivery") }) }
+        verify(exactly = 0) { Mindbox.initComponents(any()) }
+        coVerify(exactly = 0) { Mindbox.updateAppInfo(any(), any()) }
+        verify(exactly = 0) { MindboxEventManager.pushDelivered(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `onPushReceived ignores a message that is not a Mindbox push`() {
         stubPushReceipt()
         every { MindboxPreferences.isFirstInitialize } returns false
@@ -774,6 +824,7 @@ class MindboxTest {
         every { Mindbox.initComponents(any()) } just runs
         every { MindboxPreferences.isFirstInitialize } returns true
         every { MindboxEventManager.pushDelivered(any(), any(), any(), any()) } just runs
+        every { PushNotificationManager.canShowNotification(any(), any()) } returns true
         val appModule = MindboxDI.appModule
         every { appModule.timeProvider } returns mockk { every { currentTimestamp() } returns Timestamp(RECEIVED_AT) }
         coEvery {
