@@ -1,6 +1,7 @@
 package cloud.mindbox.mobile_sdk.repository
 
 import cloud.mindbox.mobile_sdk.managers.SharedPreferencesManager
+import cloud.mindbox.mobile_sdk.models.PushDeliveryTaskSuccess
 import cloud.mindbox.mobile_sdk.models.Timestamp
 import cloud.mindbox.mobile_sdk.pushes.PrefPushTokenMap
 import cloud.mindbox.mobile_sdk.pushes.toPreferences
@@ -44,6 +45,7 @@ internal object MindboxPreferences {
     private const val KEY_SHOULD_COLLECT_TRACKING_IDS = "key_should_collect_tracking_ids"
     private const val KEY_LAST_SENT_TRACKING_IDS = "key_last_sent_tracking_ids"
     private const val KEY_INTEGRATION_FRAMEWORK = "key_integration_framework"
+    private const val KEY_PUSH_DELIVERY_TASK_SUCCESS = "key_push_delivery_task_success"
 
     private val prefScope = CoroutineScope(Dispatchers.Default)
 
@@ -321,6 +323,17 @@ internal object MindboxPreferences {
         set(value) {
             loggingRunCatching {
                 SharedPreferencesManager.put(KEY_INTEGRATION_FRAMEWORK, value)
+            }
+        }
+
+    var pushDeliveryTaskSuccess: PushDeliveryTaskSuccess
+        get() = loggingRunCatching(defaultValue = PushDeliveryTaskSuccess.NONE) {
+            val name = SharedPreferencesManager.getString(KEY_PUSH_DELIVERY_TASK_SUCCESS)
+            PushDeliveryTaskSuccess.entries.firstOrNull { it.name == name } ?: PushDeliveryTaskSuccess.NONE
+        }
+        set(value) {
+            loggingRunCatching {
+                SharedPreferencesManager.put(KEY_PUSH_DELIVERY_TASK_SUCCESS, value.name)
             }
         }
 

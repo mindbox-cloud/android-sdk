@@ -9,6 +9,7 @@ import cloud.mindbox.mobile_sdk.di.modules.AppModule
 import cloud.mindbox.mobile_sdk.models.AsyncEventSendResult
 import cloud.mindbox.mobile_sdk.models.Configuration
 import cloud.mindbox.mobile_sdk.models.PushDelivery
+import cloud.mindbox.mobile_sdk.models.PushDeliveryTaskSuccess
 import cloud.mindbox.mobile_sdk.models.Timestamp
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.services.PushDeliveryWorkManager
@@ -75,6 +76,7 @@ class PushDeliveryWorkerDelegateTest {
     private var elapsedAtStart = 0L
     private var attemptDuration = 0L
     private var isStorageBroken = false
+    private var taskSuccess = PushDeliveryTaskSuccess.NONE
     private var areComponentsInitialized = false
     private val originalSdk = Build.VERSION.SDK_INT
     private var configuration: Configuration? = Configuration(
@@ -137,6 +139,8 @@ class PushDeliveryWorkerDelegateTest {
         }
         mockkObject(MindboxPreferences)
         every { MindboxPreferences.hostAppName } returns "test-app"
+        every { MindboxPreferences.pushDeliveryTaskSuccess } answers { taskSuccess }
+        every { MindboxPreferences.pushDeliveryTaskSuccess = any() } answers { taskSuccess = firstArg() }
         mockkObject(PushDeliveryWorkManager)
         every { PushDeliveryWorkManager.enqueueQueue(any(), any(), any()) } answers { queueRuns += secondArg<Long>() to thirdArg<Int>() }
         every { PushDeliveryWorkManager.enqueueNextQueue(any(), any(), any(), any()) } answers {
@@ -653,6 +657,130 @@ class PushDeliveryWorkerDelegateTest {
     }
 
     @Test
+    fun `accepted or rejected row in a failed run starts the retry pauses over`() {
+        listOf(AsyncEventSendResult.DELIVERED, AsyncEventSendResult.DISCARDED).forEach { result ->
+            nextQueueRuns.clear()
+            row(id = 1L, isInQueue = true, attempts = 5)
+            row(id = 2L, isInQueue = true)
+            answers(result, AsyncEventSendResult.RETRY_LATER)
+
+            runQueue(failures = 3)
+
+            assertEquals("$result", listOf(Triple(7_500L, 0, 1)), nextQueueRuns)
+        }
+    }
+
+    @Test
+    fun `row accepted after a failed row in the same run also starts the retry pauses over`() {
+        row(id = 1L, isInQueue = true)
+        row(id = 2L, isInQueue = true, attempts = 5)
+        answers(AsyncEventSendResult.RETRY_LATER, AsyncEventSendResult.DELIVERED)
+
+        runQueue(failures = 3)
+
+        assertEquals(listOf(1L, 2L), sentDeliveries.map { it.id })
+        assertEquals(listOf(Triple(7_500L, 0, 1)), nextQueueRuns)
+    }
+
+    @Test
+    fun `confirmation accepted by a task starts the retry pauses of the queue over once`() {
+        row(id = 1L)
+        answers(AsyncEventSendResult.DELIVERED)
+        run(id = 1L)
+        row(id = 2L, isInQueue = true)
+        failures(2)
+
+        runQueue(failures = 3)
+        runQueue(failures = nextQueueRuns[0].third)
+
+        assertEquals(listOf(Triple(7_500L, 0, 1), Triple(15_000L, 0, 2)), nextQueueRuns)
+    }
+
+    @Test
+    fun `confirmation accepted by a task while the queue schedules its retry is kept for the next retry`() {
+        row(isInQueue = true)
+        failures(1)
+        every { PushDeliveryWorkManager.enqueueNextQueue(any(), any(), any(), any()) } answers {
+            nextQueueRuns += Triple(secondArg<Long>(), thirdArg<Int>(), arg<Int>(3))
+            taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED
+        }
+
+        runQueue(failures = 3)
+
+        assertEquals(listOf(Triple(60_000L, 0, 4)), nextQueueRuns)
+        assertEquals(PushDeliveryTaskSuccess.SUCCEEDED, taskSuccess)
+    }
+
+    @Test
+    fun `confirmation accepted by a task while the queue consumes an earlier one starts the next 429 pauses over`() {
+        taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED_THEN_THROTTLED
+        row(isInQueue = true)
+        answers(AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED)
+        every { PushDeliveryWorkManager.enqueueNextQueue(any(), any(), any(), any()) } answers {
+            nextQueueRuns += Triple(secondArg<Long>(), thirdArg<Int>(), arg<Int>(3))
+            taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED
+        }
+
+        runQueue(throttles = 3)
+        runQueue(throttles = nextQueueRuns[0].second)
+
+        assertEquals(listOf(Triple(300_000L, 2, 0), Triple(150_000L, 1, 0)), nextQueueRuns)
+    }
+
+    @Test
+    fun `429 of a task while the queue consumes its success does not start the retry pauses over a second time`() {
+        taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED
+        row(isInQueue = true)
+        failures(2)
+        every { PushDeliveryWorkManager.enqueueNextQueue(any(), any(), any(), any()) } answers {
+            if (nextQueueRuns.isEmpty()) taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED_THEN_THROTTLED
+            nextQueueRuns += Triple(secondArg<Long>(), thirdArg<Int>(), arg<Int>(3))
+        }
+
+        runQueue(failures = 3)
+        runQueue(failures = nextQueueRuns[0].third)
+
+        assertEquals(listOf(Triple(7_500L, 0, 1), Triple(15_000L, 0, 2)), nextQueueRuns)
+    }
+
+    @Test
+    fun `confirmation rejected by a task does not start the retry pauses of the queue over`() {
+        row(id = 1L)
+        answers(AsyncEventSendResult.DISCARDED)
+        run(id = 1L)
+        row(id = 2L, isInQueue = true)
+        failures(1)
+
+        runQueue(failures = 3)
+
+        assertEquals(listOf(Triple(60_000L, 0, 4)), nextQueueRuns)
+    }
+
+    @Test
+    fun `row dropped as older than half a year does not start the retry pauses over`() {
+        row(id = 1L, isInQueue = true, receivedAfter = -HALF_YEAR)
+        row(id = 2L, isInQueue = true, attempts = 5)
+        failures(1)
+
+        runQueue(failures = 3)
+
+        assertEquals(listOf(2L), rows.keys.toList())
+        assertEquals(listOf(Triple(60_000L, 0, 4)), nextQueueRuns)
+    }
+
+    @Test
+    fun `run that only drops rows older than half a year starts the next run at once with the pause counts kept`() {
+        (1L..20L).forEach { row(id = it, isInQueue = true, receivedAfter = -HALF_YEAR) }
+        row(id = 21L, isInQueue = true, attempts = 5)
+
+        runQueue(throttles = 2, failures = 3)
+
+        coVerify(exactly = 0) { pushDeliveredManager.send(any(), any()) }
+        assertEquals(listOf(21L), rows.keys.toList())
+        assertEquals(listOf(Triple(0L, 2, 3)), nextQueueRuns)
+    }
+
+    @Test
     fun `429 after a failed run that followed 429 waits the first 429 pause again`() {
         row(isInQueue = true)
         answers(AsyncEventSendResult.THROTTLED, AsyncEventSendResult.RETRY_LATER, AsyncEventSendResult.THROTTLED)
@@ -692,14 +820,97 @@ class PushDeliveryWorkerDelegateTest {
     }
 
     @Test
-    fun `accepted row followed by 429 in one run makes the next 429 pause longer`() {
-        row(id = 1L, isInQueue = true)
-        row(id = 2L, isInQueue = true)
-        answers(AsyncEventSendResult.DELIVERED, AsyncEventSendResult.THROTTLED)
+    fun `accepted or rejected row followed by 429 in one run starts the 429 pauses over`() {
+        listOf(AsyncEventSendResult.DELIVERED, AsyncEventSendResult.DISCARDED).forEach { result ->
+            nextQueueRuns.clear()
+            row(id = 1L, isInQueue = true)
+            row(id = 2L, isInQueue = true, attempts = 5)
+            answers(result, AsyncEventSendResult.THROTTLED)
 
-        runQueue(throttles = 1)
+            runQueue(throttles = 2)
+
+            assertEquals("$result", listOf(Triple(150_000L, 1, 0)), nextQueueRuns)
+        }
+    }
+
+    @Test
+    fun `confirmation accepted by a task starts the 429 pauses of the queue over once`() {
+        row(id = 1L)
+        answers(AsyncEventSendResult.DELIVERED)
+        run(id = 1L)
+        row(id = 2L, isInQueue = true)
+        answers(AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED)
+
+        runQueue(throttles = 2)
+        runQueue(throttles = nextQueueRuns[0].second)
+
+        assertEquals(listOf(Triple(150_000L, 1, 0), Triple(300_000L, 2, 0)), nextQueueRuns)
+    }
+
+    @Test
+    fun `429 of a task after an accepted confirmation makes the next 429 of the queue its second pause`() {
+        row(id = 1L)
+        answers(AsyncEventSendResult.DELIVERED)
+        run(id = 1L)
+        row(id = 2L)
+        answers(AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED)
+        run(id = 2L)
+        answers(AsyncEventSendResult.THROTTLED)
+
+        runQueue(throttles = 3)
 
         assertEquals(listOf(Triple(300_000L, 2, 0)), nextQueueRuns)
+    }
+
+    @Test
+    fun `429 of a task after an accepted confirmation still starts the retry pauses of the queue over`() {
+        row(id = 1L)
+        answers(AsyncEventSendResult.DELIVERED)
+        run(id = 1L)
+        row(id = 2L)
+        answers(AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED)
+        run(id = 2L)
+        failures(1)
+
+        runQueue(failures = 3)
+
+        assertEquals(listOf(Triple(7_500L, 0, 1)), nextQueueRuns)
+    }
+
+    @Test
+    fun `queue run that delivers its rows forgets a 429 of a task after an accepted confirmation`() {
+        row(id = 1L)
+        answers(AsyncEventSendResult.DELIVERED)
+        run(id = 1L)
+        row(id = 2L)
+        answers(AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED)
+        run(id = 2L)
+        answers(AsyncEventSendResult.DELIVERED)
+        runQueue(throttles = 1)
+        row(id = 3L, isInQueue = true)
+        answers(AsyncEventSendResult.THROTTLED)
+
+        runQueue()
+
+        assertEquals(listOf(Triple(150_000L, 1, 0)), nextQueueRuns)
+    }
+
+    @Test
+    fun `confirmation accepted by a task after a 429 of another task starts the 429 pauses of the queue over`() {
+        row(id = 1L)
+        answers(AsyncEventSendResult.DELIVERED)
+        run(id = 1L)
+        row(id = 2L)
+        answers(AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED, AsyncEventSendResult.THROTTLED)
+        run(id = 2L)
+        row(id = 3L)
+        answers(AsyncEventSendResult.DELIVERED)
+        run(id = 3L)
+        answers(AsyncEventSendResult.THROTTLED)
+
+        runQueue(throttles = 3)
+
+        assertEquals(listOf(Triple(150_000L, 1, 0)), nextQueueRuns)
     }
 
     @Test
@@ -716,6 +927,27 @@ class PushDeliveryWorkerDelegateTest {
         assertTrue(job.isCancelled)
         assertTrue(rows.getValue(ID).isInQueue)
         assertTrue(nextQueueRuns.isEmpty())
+    }
+
+    @Test
+    fun `queue run stopped after its last request keeps the task success for its restart`() {
+        taskSuccess = PushDeliveryTaskSuccess.SUCCEEDED
+        row(isInQueue = true)
+        coEvery { pushDeliveredManager.send(any(), any()) } coAnswers {
+            currentCoroutineContext().cancel()
+            AsyncEventSendResult.RETRY_LATER
+        }
+        newScope().runTest {
+            val job = launch { PushDeliveryWorkerDelegate().sendQueue(context, throttles = 0, failures = 3) }
+            runCurrent()
+            assertTrue(job.isCancelled)
+        }
+        coEvery { pushDeliveredManager.send(any(), any()) } coAnswers { results.removeFirst() }
+        failures(1)
+
+        runQueue(failures = 3)
+
+        assertEquals(listOf(Triple(7_500L, 0, 1)), nextQueueRuns)
     }
 
     @Test
@@ -916,13 +1148,13 @@ class PushDeliveryWorkerDelegateTest {
     }
 
     @Test
-    fun `queue that cannot delete an answered row runs again after the first retry pause`() {
+    fun `queue that cannot delete an answered row retries it without starting the retry pauses over`() {
         row(isInQueue = true)
         answers(AsyncEventSendResult.DELIVERED)
         isStorageBroken = true
 
-        runQueue()
-        assertEquals(listOf(Triple(7_500L, 0, 1)), nextQueueRuns)
+        runQueue(failures = 3)
+        assertEquals(listOf(Triple(60_000L, 0, 4)), nextQueueRuns)
     }
 
     @Test
