@@ -28,6 +28,7 @@ internal class PushNotificationManagerCanShowNotificationTest {
 
     private companion object {
         const val CHANNEL_ID = "channel"
+        const val TURNED_OFF_CHANNEL_ID = "turned_off_channel"
         const val GROUP_ID = "group"
     }
 
@@ -117,13 +118,10 @@ internal class PushNotificationManagerCanShowNotificationTest {
     fun `on Android 8 a push can be shown in a channel of a group and cannot be shown in a channel turned off`() {
         notificationManager.createNotificationChannelGroup(NotificationChannelGroup(GROUP_ID, "Group"))
         createChannel(NotificationManager.IMPORTANCE_HIGH, groupId = GROUP_ID)
+        createChannel(NotificationManager.IMPORTANCE_NONE, groupId = GROUP_ID, id = TURNED_OFF_CHANNEL_ID)
 
         assertCanBeShown(CHANNEL_ID)
-
-        notificationManager.deleteNotificationChannel(CHANNEL_ID)
-        createChannel(NotificationManager.IMPORTANCE_NONE, groupId = GROUP_ID)
-
-        assertCannotBeShown(CHANNEL_ID, turnedOff = "the channel $CHANNEL_ID")
+        assertCannotBeShown(TURNED_OFF_CHANNEL_ID, turnedOff = "the channel $TURNED_OFF_CHANNEL_ID")
     }
 
     @Test
@@ -147,9 +145,9 @@ internal class PushNotificationManagerCanShowNotificationTest {
         verify { MindboxLoggerImpl.i(any(), "Notifications of $turnedOff are turned off") }
     }
 
-    private fun createChannel(importance: Int, groupId: String? = null) {
+    private fun createChannel(importance: Int, groupId: String? = null, id: String = CHANNEL_ID) {
         notificationManager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Channel", importance).apply { group = groupId }
+            NotificationChannel(id, "Channel", importance).apply { group = groupId }
         )
     }
 
