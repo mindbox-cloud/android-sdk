@@ -12,8 +12,10 @@ import cloud.mindbox.mobile_sdk.models.Configuration
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.models.PushDelivery
 import cloud.mindbox.mobile_sdk.models.PushDeliverySchedule
+import cloud.mindbox.mobile_sdk.models.PushDeliveryTaskSuccess
 import cloud.mindbox.mobile_sdk.models.Timestamp
 import cloud.mindbox.mobile_sdk.models.toTimestamp
+import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.services.PushDeliveryWorkManager
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -64,17 +66,19 @@ internal class PushDeliveryWorkerDelegate {
         }
         val results = mutableListOf<AsyncEventSendResult>()
         for (delivery in DbManager.getQueuedPushDeliveries().take(MAX_PER_RUN)) {
-            val result = sendQueued(configuration, delivery)
-            if (result == AsyncEventSendResult.THROTTLED) {
-                val previousThrottles = if (results.any { !it.isRemovedFromQueue }) 0 else throttles
-                return pauseQueue(context, previousThrottles + 1)
-            }
+            val result = sendQueued(configuration, delivery) ?: continue
+            if (result == AsyncEventSendResult.THROTTLED) return pauseQueue(context, results, throttles)
             results += result
         }
         when {
-            results.any { !it.isRemovedFromQueue } -> retryQueue(context, failures + 1)
-            hasQueuedAtRunEnd() -> enqueueNextQueue(context, Milliseconds(0L), throttles = 0, failures = 0)
+            results.any { !it.isRemovedFromQueue } -> retryQueue(context, results, failures)
+            results.isNotEmpty() -> consumeTaskSuccess { continueQueue(context) }
+            else -> continueQueue(context)
         }
+    }
+
+    private suspend fun continueQueue(context: Context) {
+        if (hasQueuedAtRunEnd()) enqueueNextQueue(context, Milliseconds(0L), throttles = 0, failures = 0)
     }
 
     private suspend fun hasQueuedAtRunEnd(): Boolean {
@@ -82,9 +86,9 @@ internal class PushDeliveryWorkerDelegate {
         return queueManager.hasQueuedAtRunEnd()
     }
 
-    private suspend fun sendQueued(configuration: Configuration, delivery: PushDelivery): AsyncEventSendResult {
+    private suspend fun sendQueued(configuration: Configuration, delivery: PushDelivery): AsyncEventSendResult? {
         if (delivery.isTooOld(now())) {
-            return if (dropTooOld(delivery)) AsyncEventSendResult.DISCARDED else AsyncEventSendResult.RETRY_LATER
+            return if (dropTooOld(delivery)) null else AsyncEventSendResult.RETRY_LATER
         }
         val result = pushDeliveredManager.send(configuration, delivery)
         return when {
@@ -113,6 +117,9 @@ internal class PushDeliveryWorkerDelegate {
         val id = last.delivery.id
         val isHandedOver = queueManager.handOver(last.delivery) { isRunEnding ->
             if (last.result == AsyncEventSendResult.THROTTLED) {
+                if (MindboxPreferences.pushDeliveryTaskSuccess == PushDeliveryTaskSuccess.SUCCEEDED) {
+                    MindboxPreferences.pushDeliveryTaskSuccess = PushDeliveryTaskSuccess.SUCCEEDED_THEN_THROTTLED
+                }
                 val pause = pauseManager.nextThrottlePause(throttles = 1)
                 mindboxLogI("[GD] push delivery #$id decision: handed to the queue after HTTP 429, the queue pauses for ${pause.interval} ms")
                 enqueueQueue(context, pause, throttles = 1, isRunEnding)
@@ -140,16 +147,31 @@ internal class PushDeliveryWorkerDelegate {
         }
     }
 
-    private suspend fun pauseQueue(context: Context, throttles: Int) {
-        val pause = pauseManager.nextThrottlePause(throttles)
-        mindboxLogI("[GD] push deliveries decision: HTTP 429, the queue pauses for ${pause.interval} ms")
-        enqueueNextQueue(context, pause, throttles, failures = 0)
-    }
+    private suspend fun pauseQueue(context: Context, results: List<AsyncEventSendResult>, throttles: Int) =
+        consumeTaskSuccess { taskSuccess ->
+            val nextThrottles = when {
+                results.isNotEmpty() || taskSuccess == PushDeliveryTaskSuccess.SUCCEEDED -> 1
+                taskSuccess == PushDeliveryTaskSuccess.SUCCEEDED_THEN_THROTTLED -> 2
+                else -> throttles + 1
+            }
+            val pause = pauseManager.nextThrottlePause(nextThrottles)
+            mindboxLogI("[GD] push deliveries decision: HTTP 429, the queue pauses for ${pause.interval} ms")
+            enqueueNextQueue(context, pause, nextThrottles, failures = 0)
+        }
 
-    private suspend fun retryQueue(context: Context, failures: Int) {
-        val pause = pauseManager.nextRetryPause(failures)
-        mindboxLogI("[GD] push deliveries decision: not all were accepted, the queue retries in ${pause.interval} ms")
-        enqueueNextQueue(context, pause, throttles = 0, failures)
+    private suspend fun retryQueue(context: Context, results: List<AsyncEventSendResult>, failures: Int) =
+        consumeTaskSuccess { taskSuccess ->
+            val hasSucceeded = taskSuccess != PushDeliveryTaskSuccess.NONE || results.any { it.isRemovedFromQueue }
+            val nextFailures = if (hasSucceeded) 1 else failures + 1
+            val pause = pauseManager.nextRetryPause(nextFailures)
+            mindboxLogI("[GD] push deliveries decision: not all were accepted, the queue retries in ${pause.interval} ms")
+            enqueueNextQueue(context, pause, throttles = 0, nextFailures)
+        }
+
+    private suspend inline fun consumeTaskSuccess(scheduleNextRun: (taskSuccess: PushDeliveryTaskSuccess) -> Unit) {
+        val taskSuccess = MindboxPreferences.pushDeliveryTaskSuccess
+        scheduleNextRun(taskSuccess)
+        if (taskSuccess != PushDeliveryTaskSuccess.NONE) MindboxPreferences.pushDeliveryTaskSuccess = PushDeliveryTaskSuccess.NONE
     }
 
     private suspend fun enqueueNextQueue(
@@ -181,6 +203,7 @@ internal class PushDeliveryWorkerDelegate {
             val result = pushDeliveredManager.send(configuration, current)
             if (result.isRemovedFromQueue) {
                 DbManager.removePushDelivery(delivery.id)
+                if (result == AsyncEventSendResult.DELIVERED) MindboxPreferences.pushDeliveryTaskSuccess = PushDeliveryTaskSuccess.SUCCEEDED
                 return null
             }
             val attempted = current.copy(attempts = current.attempts + 1)
