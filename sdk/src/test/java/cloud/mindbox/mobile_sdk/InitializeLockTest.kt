@@ -25,6 +25,7 @@ class InitializeLockTest {
     fun setUp() {
         InitializeLock.reset(InitializeLock.State.SAVE_MINDBOX_CONFIG)
         InitializeLock.reset(InitializeLock.State.APP_STARTED)
+        InitializeLock.complete(InitializeLock.State.DI)
     }
 
     @Test
@@ -146,6 +147,22 @@ class InitializeLockTest {
         }
 
         job.join()
+        assertTrue(job.isCompleted)
+    }
+
+    @Test
+    fun `MIGRATION is not reached before DI is completed`() = runTest {
+        InitializeLock.reset(InitializeLock.State.DI)
+        val job = launch {
+            InitializeLock.complete(InitializeLock.State.MIGRATION)
+            InitializeLock.await(InitializeLock.State.MIGRATION)
+        }
+        advanceTimeBy(100)
+        assertTrue(job.isActive)
+
+        InitializeLock.complete(InitializeLock.State.DI)
+        advanceUntilIdle()
+
         assertTrue(job.isCompleted)
     }
 }
