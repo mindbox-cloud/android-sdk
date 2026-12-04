@@ -105,6 +105,11 @@ public object Mindbox : MindboxLog {
 
     private val inAppMessageManager: InAppMessageManager by mindboxInject { inAppMessageManager }
 
+    private val inAppCallbackLock = Any()
+
+    @Volatile
+    private var requestedInAppCallback: InAppCallback? = null
+
     private val inAppMutex = Mutex()
     private val mutexUpdateAppInfo: Mutex = Mutex()
     private val pushServiceMutex = Mutex()
@@ -748,7 +753,8 @@ public object Mindbox : MindboxLog {
     /**
      * Registers a callback for InApp messages.
      *
-     * Call this method after [Mindbox.init]. The SDK holds a **strong reference** to
+     * Call this method after [Mindbox.init]. If it is called earlier, the callback is kept
+     * and applied as soon as the SDK is initialized. The SDK holds a **strong reference** to
      * [inAppCallback], so the callback persists until explicitly replaced or removed via
      * [unregisterInAppCallback].
      *
@@ -788,7 +794,8 @@ public object Mindbox : MindboxLog {
      **/
     public fun registerInAppCallback(inAppCallback: InAppCallback) {
         mindboxLogI("InApp callback registered: ${inAppCallback::class.simpleName}")
-        inAppMessageManager.registerInAppCallback(inAppCallback)
+        requestedInAppCallback = inAppCallback
+        applyRequestedInAppCallback()
     }
 
     /**
@@ -809,7 +816,22 @@ public object Mindbox : MindboxLog {
      **/
     public fun unregisterInAppCallback() {
         mindboxLogI("InApp callback unregistered, default behavior restored")
-        inAppMessageManager.unregisterInAppCallback()
+        requestedInAppCallback = null
+        applyRequestedInAppCallback()
+    }
+
+    private fun applyRequestedInAppCallback() {
+        mindboxScope.launch {
+            InitializeLock.await(InitializeLock.State.DI)
+            synchronized(inAppCallbackLock) {
+                val callback = requestedInAppCallback
+                if (callback != null) {
+                    inAppMessageManager.registerInAppCallback(callback)
+                } else {
+                    inAppMessageManager.unregisterInAppCallback()
+                }
+            }
+        }
     }
 
     /**

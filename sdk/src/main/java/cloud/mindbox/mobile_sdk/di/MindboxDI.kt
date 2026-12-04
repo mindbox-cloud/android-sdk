@@ -2,6 +2,7 @@ package cloud.mindbox.mobile_sdk.di
 
 import android.app.Application
 import android.content.Context
+import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.di.modules.*
 import cloud.mindbox.mobile_sdk.logger.mindboxLogD
 
@@ -10,6 +11,14 @@ internal object MindboxDI {
     internal lateinit var appModule: AppModule
 
     fun isInitialized() = MindboxDI::appModule.isInitialized
+
+    fun install(module: AppModule) {
+        synchronized(this) {
+            if (isInitialized()) return
+            appModule = module
+        }
+        InitializeLock.complete(InitializeLock.State.DI)
+    }
 
     fun init(appContext: Context) {
         if (isInitialized()) return
@@ -43,13 +52,15 @@ internal object MindboxDI {
             dataModule = dataModule
         )
 
-        appModule = AppModule(
-            applicationContextModule = appContextModule,
-            apiModule = apiModule,
-            dataModule = dataModule,
-            domainModule = domainModule,
-            monitoringModule = monitoringModule,
-            presentationModule = presentationModule,
+        install(
+            AppModule(
+                applicationContextModule = appContextModule,
+                apiModule = apiModule,
+                dataModule = dataModule,
+                domainModule = domainModule,
+                monitoringModule = monitoringModule,
+                presentationModule = presentationModule,
+            )
         )
     }
 }
