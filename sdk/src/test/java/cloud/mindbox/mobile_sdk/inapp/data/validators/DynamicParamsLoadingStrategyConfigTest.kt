@@ -45,6 +45,25 @@ internal class DynamicParamsLoadingStrategyConfigTest {
         assertTrue(modalWindowValidator.isValid(modal))
     }
 
+    @Test
+    fun `an in-app as the backend builds it for a strategy passes the sdk version filter and keeps its strategy`() {
+        val strategy = """{"operation":"Template.Personalize","body":{"revisionId":"79238912-bd73-5f2e-aace-9410710f678a","type":"inapps"},""" +
+            """"ticket":{"required":true,"timeout":"00:00:02"},"successCondition":{"personalizerResult.status":"Rendered"},""" +
+            """"params":{"html":"personalizerResult.html"},"${'$'}type":"ByOperationLoadingStrategy"}"""
+        val layer = """{"${'$'}type":"webview","baseUrl":"https://inapp.local/popup","contentUrl":"https://inapp.local/content.html",""" +
+            """"params":{"formId":"162340"},"dynamicParamsLoadingStrategy":$strategy}"""
+        val config = """{"inapps":[{"id":"inapp-id","sdkVersion":{"min":14,"max":null},"targeting":{"${'$'}type":"true"},""" +
+            """"form":{"variants":[{"${'$'}type":"modal","content":{"background":{"layers":[$layer]},"elements":[]}}]}}]}"""
+
+        val inApp = serializationManager.deserializeToConfigDtoBlank(config)?.inApps?.single()!!
+
+        assertTrue(dataModule.inAppValidator.validateInAppVersion(inApp))
+        val modal = serializationManager.deserializeToInAppFormDto(inApp.form, inApp.id)?.variants?.single() as PayloadDto.ModalWindowDto
+        val webViewLayer = modal.content?.background?.layers?.single() as WebViewLayerDto
+        assertEquals(TicketDto(required = true, timeout = "00:00:02"), webViewLayer.dynamicParamsLoadingStrategy?.ticket)
+        assertTrue(modalWindowValidator.isValid(modal))
+    }
+
     private fun webViewLayer(ticket: String): String =
         """{"${'$'}type":"webview","baseUrl":"https://inapp.local/popup","contentUrl":"https://inapp.local/content.html",""" +
             """"dynamicParamsLoadingStrategy":{"${'$'}type":"ByOperationLoadingStrategy","ticket":$ticket}}"""
