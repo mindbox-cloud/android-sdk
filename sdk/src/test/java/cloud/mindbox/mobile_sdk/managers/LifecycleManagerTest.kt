@@ -426,10 +426,16 @@ internal class LifecycleManagerTest {
         manager.onActivityPaused(first)
 
         assertTrue(manager.hasResumedActivity)
+        assertTrue(manager.hasResumedActivityState.value)
 
         manager.onActivityPaused(second)
 
         assertFalse(manager.hasResumedActivity)
+        assertFalse(manager.hasResumedActivityState.value)
+
+        manager.onActivityResumed(second)
+
+        assertTrue(manager.hasResumedActivityState.value)
     }
 
     @Test
