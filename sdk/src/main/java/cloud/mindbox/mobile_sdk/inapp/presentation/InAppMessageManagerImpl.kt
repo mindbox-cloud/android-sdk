@@ -3,6 +3,7 @@ package cloud.mindbox.mobile_sdk.inapp.presentation
 import android.app.Activity
 import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.Mindbox
+import cloud.mindbox.mobile_sdk.authentication.TicketManager
 import cloud.mindbox.mobile_sdk.firstOverlayVariant
 import cloud.mindbox.mobile_sdk.gatedTags
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
@@ -11,6 +12,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.InAppActionCallbacks
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.FeatureToggleManager
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppInteractor
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.MobileConfigRepository
+import cloud.mindbox.mobile_sdk.inapp.domain.models.DynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppClick
@@ -18,6 +20,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppDismiss
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.ShowReservationOutcome
 import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppNotShown
 import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppShown
+import cloud.mindbox.mobile_sdk.inapp.domain.models.dynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.BridgeErrorCode
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.logger.mindboxLogI
@@ -48,6 +51,7 @@ internal class InAppMessageManagerImpl(
     private val inAppMessageDelayedManager: InAppMessageDelayedManager,
     private val timeProvider: TimeProvider,
     private val featureToggleManager: FeatureToggleManager,
+    private val ticketManager: TicketManager,
 ) : InAppMessageManager {
 
     init {
@@ -106,6 +110,13 @@ internal class InAppMessageManagerImpl(
                     return@withContext
                 }
 
+                val strategy = inAppMessage.dynamicParamsLoadingStrategy()
+                if (strategy != null) {
+                    requestTicketIfRequired(strategy)
+                    mindboxLogI("InApp ${inApp.id} loads dynamic params, which is not supported yet. Skipping.")
+                    return@withContext
+                }
+
                 val tags = inApp.gatedTags(featureToggleManager.isEnabled(SEND_INAPP_TAGS_FEATURE))
                 val callbacks = ShowCallbacks(inApp, inAppMessage, tags, preparedTimeMs, holdsBudget = hold == ShowReservationOutcome.GRANTED)
 
@@ -115,6 +126,14 @@ internal class InAppMessageManagerImpl(
                     tags = tags,
                     inAppActionCallbacks = callbacks
                 )
+            }
+        }
+    }
+
+    private fun requestTicketIfRequired(strategy: DynamicParamsLoadingStrategy) {
+        when (strategy) {
+            is DynamicParamsLoadingStrategy.ByOperation -> if (strategy.withTicket) {
+                inAppScope.launch { ticketManager.requestTicket(strategy.ticketTimeout) }
             }
         }
     }

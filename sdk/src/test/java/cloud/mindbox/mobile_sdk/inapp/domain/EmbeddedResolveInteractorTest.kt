@@ -22,6 +22,8 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.MobileConfi
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.PageConfig
 import cloud.mindbox.mobile_sdk.inapp.domain.models.DisplayConditions
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Form
+import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
+import cloud.mindbox.mobile_sdk.inapp.domain.models.DynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.ABTest
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
@@ -617,6 +619,36 @@ class EmbeddedResolveInteractorTest {
         givenConfig(first, second)
 
         assertEquals(first.form.variants.first(), interactor.getInAppToShowById("dup")?.variant)
+    }
+
+    @Test
+    fun `an in-app that loads dynamic params is neither shown by id nor offered to a page`() = runTest {
+        val webView = InAppStub.getWebView()
+        val layer = (webView.layers.single() as Layer.WebViewLayer)
+            .copy(dynamicParamsLoadingStrategy = DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = Milliseconds(2_000L)))
+        val dynamic = InAppStub.getInApp().copy(
+            id = "dynamic",
+            targeting = InAppStub.getTargetingTrueNode(),
+            form = Form(variants = listOf(webView.copy(inAppId = "dynamic", layers = listOf(layer))))
+        )
+        givenConfig(dynamic, modalInApp(id = "plain"))
+
+        assertNull(interactor.getInAppToShowById("dynamic"))
+        assertEquals(listOf("plain"), interactor.filterShowableInAppIds("host-form", listOf("dynamic", "plain")))
+    }
+
+    @Test
+    fun `selectInAppForPlace passes over a candidate that loads dynamic params`() = runTest {
+        val layer = InAppStub.getEmbeddedWebViewLayer()
+            .copy(dynamicParamsLoadingStrategy = DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = Milliseconds(2_000L)))
+        val dynamic = embeddedInApp(id = "dynamic", isPriority = true).copy(
+            form = Form(variants = listOf(InAppStub.getEmbedded().copy(inAppId = "dynamic", placeSystemName = place, layers = listOf(layer))))
+        )
+        givenConfig(dynamic, embeddedInApp(id = "plain"))
+
+        val content = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)).variantOrNull()
+
+        assertEquals("plain", content?.inAppId)
     }
 
     @Test

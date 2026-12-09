@@ -34,7 +34,8 @@ internal fun PresentationModule(
             userVisitManager = userVisitManager,
             inAppMessageDelayedManager = inAppMessageDelayedManager,
             timeProvider = timeProvider,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            ticketManager = ticketManager,
         )
     }
     override val clipboardManager: ClipboardManager by lazy {

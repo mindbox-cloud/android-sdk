@@ -2,6 +2,7 @@ package cloud.mindbox.mobile_sdk.inapp.presentation
 
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.ShowReservationOutcome
 import android.util.Log
+import cloud.mindbox.mobile_sdk.authentication.TicketManager
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionState
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
@@ -9,7 +10,9 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.InAppActionCallbacks
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppInteractor
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppToShow
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.FeatureToggleManager
+import cloud.mindbox.mobile_sdk.inapp.domain.models.DynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
+import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.BridgeErrorCode
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.managers.UserVisitManager
@@ -31,6 +34,7 @@ import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -76,6 +80,8 @@ internal class InAppMessageManagerTest {
 
     private val featureToggleManager = mockk<FeatureToggleManager>()
 
+    private val ticketManager = mockk<TicketManager>()
+
     /**
      * sets a thread to be used as main dispatcher for running on JVM
      * **/
@@ -114,7 +120,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         coEvery {
             inAppMessageInteractor.fetchMobileConfig()
@@ -138,7 +145,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         mockkObject(LoggingExceptionHandler)
         every { MindboxPreferences.inAppConfig } returns "test"
@@ -178,7 +186,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         coEvery {
             inAppMessageInteractor.processEventAndConfig()
@@ -210,7 +219,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         coEvery {
             inAppMessageInteractor.listenToTargetingEvents()
@@ -254,7 +264,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         mockkConstructor(NetworkResponse::class)
         val networkResponse = mockk<NetworkResponse>()
@@ -292,7 +303,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         mockkConstructor(NetworkResponse::class)
         val networkResponse = mockk<NetworkResponse>()
@@ -358,7 +370,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         coEvery { inAppMessageInteractor.processEventAndConfig() } answers {
             flow { emit(inApp to Milliseconds(0L)) }
@@ -400,7 +413,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         coEvery { inAppMessageInteractor.processEventAndConfig() } answers {
             flow { emit(inApp to Milliseconds(0L)) }
@@ -414,6 +428,77 @@ internal class InAppMessageManagerTest {
         verify(exactly = 1) { inAppMessageInteractor.sendInAppClicked(inAppMessage.inAppId, null) }
     }
 
+    @Test
+    fun `an in-app that loads dynamic params is not shown and asks for a ticket only when it needs one and the show limits allow it`() = runTest {
+        val timeout = Milliseconds(5_000L)
+        val withTicket = DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = timeout)
+        val withoutTicket = DynamicParamsLoadingStrategy.ByOperation(withTicket = false, ticketTimeout = timeout)
+        val cases = listOf(
+            Triple(withTicket, ShowReservationOutcome.GRANTED, 1),
+            Triple(withTicket, ShowReservationOutcome.REFUSED, 0),
+            Triple(withoutTicket, ShowReservationOutcome.GRANTED, 0),
+        )
+        cases.forEach { (strategy, reservation, expectedTicketRequests) ->
+            clearMocks(ticketManager, inAppMessageViewDisplayer, answers = false)
+            val inAppToShowFlow = MutableSharedFlow<Pair<InApp, Milliseconds>>()
+            val inApp = webViewInApp(strategy)
+            coEvery { ticketManager.requestTicket(any()) } returns null
+            every { inAppMessageViewDisplayer.isInAppActive() } returns false
+            every { inAppMessageInteractor.reserveOverlayShow(any()) } returns reservation
+            every { inAppMessageDelayedManager.inAppToShowFlow } returns inAppToShowFlow
+            every { inAppMessageDelayedManager.process(inApp, any()) } coAnswers {
+                this@runTest.launch { inAppToShowFlow.emit(inApp to Milliseconds(0L)) }
+            }
+            coEvery { inAppMessageInteractor.processEventAndConfig() } answers {
+                flow { emit(inApp to Milliseconds(0L)) }
+            }
+
+            createManager().listenEventAndInApp()
+            advanceUntilIdle()
+
+            coVerify(exactly = expectedTicketRequests) { ticketManager.requestTicket(any()) }
+            coVerify(exactly = expectedTicketRequests) { ticketManager.requestTicket(timeout) }
+            verify(exactly = 0) { inAppMessageViewDisplayer.tryShowInAppMessage(any(), any(), any(), any()) }
+        }
+    }
+
+    @Test
+    fun `the next in-app is shown while the ticket request is still waiting`() = runTest {
+        val timeout = Milliseconds(5_000L)
+        val waiting = webViewInApp(DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = timeout))
+        val next = webViewInApp(strategy = null).copy(id = "next")
+        val inAppToShowFlow = MutableSharedFlow<Pair<InApp, Milliseconds>>()
+        coEvery { ticketManager.requestTicket(any()) } coAnswers { awaitCancellation() }
+        every { inAppMessageViewDisplayer.isInAppActive() } returns false
+        every { inAppMessageViewDisplayer.tryShowInAppMessage(any(), any(), any(), any()) } just runs
+        every { inAppMessageInteractor.reserveOverlayShow(any()) } returns ShowReservationOutcome.GRANTED
+        every { inAppMessageDelayedManager.inAppToShowFlow } returns inAppToShowFlow
+        every { inAppMessageDelayedManager.process(any(), any()) } coAnswers {
+            val inApp = firstArg<InApp>()
+            this@runTest.launch { inAppToShowFlow.emit(inApp to Milliseconds(0L)) }
+        }
+        coEvery { inAppMessageInteractor.processEventAndConfig() } answers {
+            flow {
+                emit(waiting to Milliseconds(0L))
+                emit(next to Milliseconds(0L))
+            }
+        }
+
+        createManager().listenEventAndInApp()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { ticketManager.requestTicket(timeout) }
+        verify(exactly = 1) { inAppMessageViewDisplayer.tryShowInAppMessage(next.form.variants.first(), any(), any(), any()) }
+    }
+
+    private fun webViewInApp(strategy: DynamicParamsLoadingStrategy?): InApp {
+        val webView = InAppStub.getWebView()
+        val layer = (webView.layers.single() as Layer.WebViewLayer).copy(dynamicParamsLoadingStrategy = strategy)
+        return InAppStub.getInApp().copy(
+            form = InAppStub.getInApp().form.copy(variants = listOf(webView.copy(layers = listOf(layer))))
+        )
+    }
+
     private fun TestScope.createManager(): InAppMessageManagerImpl = InAppMessageManagerImpl(
         inAppMessageViewDisplayer,
         inAppMessageInteractor,
@@ -423,7 +508,8 @@ internal class InAppMessageManagerTest {
         userVisitManager,
         inAppMessageDelayedManager,
         timeProvider,
-        featureToggleManager
+        featureToggleManager,
+        ticketManager,
     )
 
     @Test
@@ -625,7 +711,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         coEvery { inAppMessageInteractor.processEventAndConfig() } answers { flow { emit(inApp to Milliseconds(0L)) } }
         inAppMessageManager.listenEventAndInApp()
@@ -652,7 +739,8 @@ internal class InAppMessageManagerTest {
             userVisitManager,
             inAppMessageDelayedManager,
             timeProvider,
-            featureToggleManager
+            featureToggleManager,
+            ticketManager,
         )
         coEvery { inAppMessageInteractor.processEventAndConfig() } answers { flow { emit(inApp to Milliseconds(0L)) } }
 
