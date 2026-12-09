@@ -1,8 +1,10 @@
 package cloud.mindbox.mobile_sdk.di.modules
 
+import cloud.mindbox.mobile_sdk.Mindbox
 import cloud.mindbox.mobile_sdk.abtests.CustomerAbMixer
 import cloud.mindbox.mobile_sdk.abtests.CustomerAbMixerImpl
 import cloud.mindbox.mobile_sdk.abtests.InAppABTestLogic
+import cloud.mindbox.mobile_sdk.authentication.TicketManager
 import cloud.mindbox.mobile_sdk.inapp.domain.*
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.CallbackInteractor
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppInteractor
@@ -10,6 +12,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppEventManag
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppFilteringManager
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppFrequencyManager
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppProcessingManager
+import cloud.mindbox.mobile_sdk.managers.LifecycleManager
 import cloud.mindbox.mobile_sdk.managers.UserVisitManager
 import cloud.mindbox.mobile_sdk.managers.UserVisitManagerImpl
 
@@ -48,6 +51,13 @@ internal fun DomainModule(
             inAppRepository = inAppRepository,
             inAppFailureTracker = inAppFailureTracker,
             featureToggleManager = featureToggleManager
+        )
+    }
+
+    override val ticketManager: TicketManager by lazy {
+        TicketManager(
+            resumedActivityState = { LifecycleManager.instance?.hasResumedActivityState },
+            scope = { Mindbox.mindboxScope },
         )
     }
 

@@ -3,6 +3,7 @@ package cloud.mindbox.mobile_sdk.di.modules
 import android.app.Application
 import cloud.mindbox.mobile_sdk.abtests.CustomerAbMixer
 import cloud.mindbox.mobile_sdk.abtests.InAppABTestLogic
+import cloud.mindbox.mobile_sdk.authentication.TicketManager
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
 import cloud.mindbox.mobile_sdk.inapp.data.managers.data_filler.*
 import cloud.mindbox.mobile_sdk.inapp.data.mapper.InAppMapper
@@ -170,6 +171,7 @@ internal interface DomainModule : MindboxModule {
     val inAppABTestLogic: InAppABTestLogic
     val userVisitManager: UserVisitManager
     val inAppFrequencyManager: InAppFrequencyManager
+    val ticketManager: TicketManager
 }
 
 internal interface ApiModule : MindboxModule {
