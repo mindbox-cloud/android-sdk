@@ -74,6 +74,7 @@ public object Mindbox : MindboxLog {
     private const val OPERATION_NAME_REGEX = "^[A-Za-z0-9-\\.]{1,249}\$"
     private const val DELIVER_TOKEN_DELAY = 1L
     private const val INIT_PUSH_SERVICES_TIMEOUT = 5000L
+    private const val IN_APP_CALLBACK_ACTION = "inAppCallback"
 
     public val coroutineExceptionHandler: CoroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         MindboxLoggerImpl.e(Mindbox, "Mindbox caught unhandled error", throwable)
@@ -748,7 +749,8 @@ public object Mindbox : MindboxLog {
     /**
      * Registers a callback for InApp messages.
      *
-     * Call this method after [Mindbox.init]. The SDK holds a **strong reference** to
+     * Call this method after [Mindbox.init]. If it is called earlier, the callback is kept
+     * and applied as soon as the SDK is initialized. The SDK holds a **strong reference** to
      * [inAppCallback], so the callback persists until explicitly replaced or removed via
      * [unregisterInAppCallback].
      *
@@ -788,7 +790,9 @@ public object Mindbox : MindboxLog {
      **/
     public fun registerInAppCallback(inAppCallback: InAppCallback) {
         mindboxLogI("InApp callback registered: ${inAppCallback::class.simpleName}")
-        inAppMessageManager.registerInAppCallback(inAppCallback)
+        MindboxDI.runWhenInitialized(IN_APP_CALLBACK_ACTION) {
+            inAppMessageManager.registerInAppCallback(inAppCallback)
+        }
     }
 
     /**
@@ -809,7 +813,9 @@ public object Mindbox : MindboxLog {
      **/
     public fun unregisterInAppCallback() {
         mindboxLogI("InApp callback unregistered, default behavior restored")
-        inAppMessageManager.unregisterInAppCallback()
+        MindboxDI.runWhenInitialized(IN_APP_CALLBACK_ACTION) {
+            inAppMessageManager.unregisterInAppCallback()
+        }
     }
 
     /**
