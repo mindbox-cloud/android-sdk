@@ -33,6 +33,13 @@ internal fun JsonElement.getBoolean(): Boolean {
     }
 }
 
+internal fun JsonElement.getBooleanOrNull(): Boolean? {
+    return when {
+        isJsonPrimitive && asJsonPrimitive.isBoolean -> asJsonPrimitive.asBoolean
+        else -> null
+    }
+}
+
 internal fun JsonElement.getString(): String? {
     return when {
         isJsonPrimitive && asJsonPrimitive.isString -> asJsonPrimitive.asString

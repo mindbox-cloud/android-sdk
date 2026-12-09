@@ -303,7 +303,8 @@ internal class SnackbarValidatorTest {
             baseUrl = "https://inapp.local/popup",
             contentUrl = "https://api.example.com/inapp.html",
             type = "webview",
-            params = mapOf("formId" to "73379")
+            params = mapOf("formId" to "73379"),
+            dynamicParamsLoadingStrategy = null
         )
         val testItem = InAppStub.getSnackbarDto().copy(
             type = PayloadDto.SnackbarDto.SNACKBAR_JSON_NAME,

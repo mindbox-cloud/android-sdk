@@ -78,7 +78,11 @@ internal fun DataModule(
     override val imageLayerValidator: ImageLayerValidator
         get() = ImageLayerValidator()
     override val webViewLayerValidator: WebViewLayerValidator
-        get() = WebViewLayerValidator()
+        get() = WebViewLayerValidator(
+            dynamicParamsLoadingStrategyValidator = DynamicParamsLoadingStrategyValidator(
+                ticketValidator = DynamicParamsTicketValidator(timeSpanPositiveValidator = TimeSpanPositiveValidator())
+            )
+        )
 
     override val modalElementValidator: ModalElementValidator by lazy {
         ModalElementValidator(

@@ -3,7 +3,9 @@ package cloud.mindbox.mobile_sdk.inapp.data.validators
 import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto
 import cloud.mindbox.mobile_sdk.logger.mindboxLogW
 
-internal class WebViewLayerValidator : Validator<BackgroundDto.LayerDto.WebViewLayerDto?> {
+internal class WebViewLayerValidator(
+    private val dynamicParamsLoadingStrategyValidator: DynamicParamsLoadingStrategyValidator,
+) : Validator<BackgroundDto.LayerDto.WebViewLayerDto?> {
 
     override fun isValid(item: BackgroundDto.LayerDto.WebViewLayerDto?): Boolean {
         if (item == null) {
@@ -29,6 +31,10 @@ internal class WebViewLayerValidator : Validator<BackgroundDto.LayerDto.WebViewL
                 "InApp is invalid. WebView layer is expected to have non-blank contentUrl. " +
                     "Actual contentUrl = ${item.contentUrl}"
             )
+            return false
+        }
+        val strategy = item.dynamicParamsLoadingStrategy
+        if (strategy != null && !dynamicParamsLoadingStrategyValidator.isValid(strategy)) {
             return false
         }
         return true

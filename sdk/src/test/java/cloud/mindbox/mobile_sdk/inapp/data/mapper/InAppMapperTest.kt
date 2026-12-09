@@ -1,17 +1,22 @@
 package cloud.mindbox.mobile_sdk.inapp.data.mapper
 
 import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto
+import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto.LayerDto.WebViewLayerDto.DynamicParamsLoadingStrategyDto
 import cloud.mindbox.mobile_sdk.inapp.data.dto.PayloadDto
+import cloud.mindbox.mobile_sdk.inapp.domain.models.DynamicParamsLoadingStrategy
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppConfig
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.inapp.domain.models.TreeTargeting
 import cloud.mindbox.mobile_sdk.models.InAppStub
+import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.models.TimeSpan
 import cloud.mindbox.mobile_sdk.models.TreeTargetingDto
 import cloud.mindbox.mobile_sdk.models.operation.response.FormDto
 import cloud.mindbox.mobile_sdk.models.operation.response.FrequencyDto
 import cloud.mindbox.mobile_sdk.models.operation.response.InAppConfigResponse
 import cloud.mindbox.mobile_sdk.models.operation.response.InAppDto
+import com.google.gson.Gson
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -233,7 +238,8 @@ class InAppMapperTest {
             baseUrl = "https://inapp.local/popup",
             contentUrl = "https://inapp-dev.html",
             type = BackgroundDto.LayerDto.WebViewLayerDto.WEBVIEW_TYPE_JSON_NAME,
-            params = mapOf("formId" to "73379")
+            params = mapOf("formId" to "73379"),
+            dynamicParamsLoadingStrategy = null
         )
         val modalWindowDto = PayloadDto.ModalWindowDto(
             content = PayloadDto.ModalWindowDto.ContentDto(
@@ -278,6 +284,81 @@ class InAppMapperTest {
         assertEquals("https://inapp-dev.html", layer.contentUrl)
         assertEquals(mapOf("formId" to "73379"), layer.params)
     }
+
+    @Test
+    fun `mapToInAppConfig maps the dynamic params loading strategy of a webview layer`() {
+        val cases = listOf(
+            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":true,"timeout":"00:00:05"}}""" to
+                DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = Milliseconds(5_000L)),
+            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":true,"timeout":"00:00:00.5"}}""" to
+                DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = Milliseconds(500L)),
+            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":false,"timeout":"00:00:03"}}""" to
+                DynamicParamsLoadingStrategy.ByOperation(withTicket = false, ticketTimeout = Milliseconds(3_000L)),
+            null to null,
+        )
+        cases.forEach { (strategyJson, expected) ->
+            val layerJson = """{"${'$'}type":"webview","baseUrl":"https://inapp.local/popup","contentUrl":"https://inapp-dev.html"""" +
+                (strategyJson?.let { ""","dynamicParamsLoadingStrategy":$it""" } ?: "") + "}"
+            val layerDto = Gson().fromJson(layerJson, BackgroundDto.LayerDto.WebViewLayerDto::class.java)
+
+            val layer = webViewLayerOf(InAppMapper().mapToInAppConfig(configWithLayer(layerDto)))
+
+            assertEquals(strategyJson, expected, layer.dynamicParamsLoadingStrategy)
+        }
+    }
+
+    @Test
+    fun `mapToInAppConfig maps only the first webview layer of an embedded variant`() {
+        val embeddedDto = InAppStub.getEmbeddedDto()
+        val content = embeddedDto.content!!
+        val firstLayer = content.background!!.layers!!.single() as BackgroundDto.LayerDto.WebViewLayerDto
+        val layerValidatorsDoNotCheck = firstLayer.copy(
+            contentUrl = "https://blocks.local/ignored.html",
+            dynamicParamsLoadingStrategy = DynamicParamsLoadingStrategyDto(type = "FutureLoadingStrategy", ticket = null),
+        )
+        val variant = embeddedDto.copy(
+            content = content.copy(background = BackgroundDto(layers = listOf(firstLayer, layerValidatorsDoNotCheck)))
+        )
+
+        val config = InAppMapper().mapToInAppConfig(configWithVariant(variant))
+
+        val embedded = config.inApps.single().form.variants.single() as InAppType.Embedded
+        assertEquals(
+            listOf("https://blocks.local/items.html"),
+            embedded.layers.map { layer -> (layer as Layer.WebViewLayer).contentUrl }
+        )
+    }
+
+    private fun configWithLayer(layerDto: BackgroundDto.LayerDto) = configWithVariant(
+        PayloadDto.ModalWindowDto(
+            content = PayloadDto.ModalWindowDto.ContentDto(
+                background = InAppStub.getBackgroundDto().copy(layers = listOf(layerDto)),
+                elements = null
+            ),
+            type = PayloadDto.ModalWindowDto.MODAL_JSON_NAME
+        )
+    )
+
+    private fun configWithVariant(variant: PayloadDto) = InAppConfigResponse(
+        inApps = listOf(
+            InAppDto(
+                id = "webview-inapp-id",
+                isPriority = false,
+                delayTime = null,
+                frequency = FrequencyDto.FrequencyOnceDto(type = "once", kind = "lifetime"),
+                sdkVersion = null,
+                targeting = TreeTargetingDto.TrueNodeDto(type = ""),
+                form = FormDto(variants = listOf(variant)),
+                tags = null,
+            )
+        ),
+        monitoring = null,
+        abtests = null,
+        settings = null,
+    )
+
+    private fun webViewLayerOf(config: InAppConfig): Layer.WebViewLayer =
+        (config.inApps.single().form.variants.single() as InAppType.WebView).layers.single() as Layer.WebViewLayer
 
     @Test
     fun `mapToInAppConfig maps ModalWindowDto with image layer to InAppType ModalWindow`() {

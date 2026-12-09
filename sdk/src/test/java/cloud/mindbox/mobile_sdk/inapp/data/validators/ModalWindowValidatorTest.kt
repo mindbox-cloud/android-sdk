@@ -85,7 +85,8 @@ internal class ModalWindowValidatorTest {
             baseUrl = "https://inapp.local/popup",
             contentUrl = "https://inapp-dev.html",
             type = "webview",
-            params = mapOf("formId" to "73379")
+            params = mapOf("formId" to "73379"),
+            dynamicParamsLoadingStrategy = null
         )
         val modalWindowDto = PayloadDto.ModalWindowDto(
             content = PayloadDto.ModalWindowDto.ContentDto(
@@ -110,7 +111,8 @@ internal class ModalWindowValidatorTest {
             baseUrl = null,
             contentUrl = "https://inapp-dev.html",
             type = "webview",
-            params = null
+            params = null,
+            dynamicParamsLoadingStrategy = null
         )
         val modalWindowDto = PayloadDto.ModalWindowDto(
             content = PayloadDto.ModalWindowDto.ContentDto(

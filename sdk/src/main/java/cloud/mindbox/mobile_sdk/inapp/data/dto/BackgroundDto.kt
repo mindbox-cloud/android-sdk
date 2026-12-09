@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.inapp.data.dto
 
+import cloud.mindbox.mobile_sdk.inapp.data.dto.deserializers.TicketRequiredDeserializer
 import cloud.mindbox.mobile_sdk.inapp.data.dto.deserializers.WebViewParamsDeserializer
 import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
@@ -72,9 +73,30 @@ internal data class BackgroundDto(
             @SerializedName("params")
             @JsonAdapter(WebViewParamsDeserializer::class)
             val params: Map<String, String>?,
+            @SerializedName("dynamicParamsLoadingStrategy")
+            val dynamicParamsLoadingStrategy: DynamicParamsLoadingStrategyDto?,
         ) : LayerDto() {
             internal companion object {
                 const val WEBVIEW_TYPE_JSON_NAME = "webview"
+            }
+
+            internal data class DynamicParamsLoadingStrategyDto(
+                @SerializedName("${"$"}type")
+                val type: String?,
+                @SerializedName("ticket")
+                val ticket: TicketDto?,
+            ) {
+                internal data class TicketDto(
+                    @SerializedName("required")
+                    @JsonAdapter(TicketRequiredDeserializer::class)
+                    val required: Boolean?,
+                    @SerializedName("timeout")
+                    val timeout: String?,
+                )
+
+                internal companion object {
+                    const val BY_OPERATION_TYPE_JSON_NAME = "ByOperationLoadingStrategy"
+                }
             }
         }
     }

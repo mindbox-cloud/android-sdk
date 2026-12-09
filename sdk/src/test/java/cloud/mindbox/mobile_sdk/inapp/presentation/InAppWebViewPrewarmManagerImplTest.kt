@@ -118,7 +118,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
             inAppValidator = mockk(relaxed = true) {
                 every { validateInAppVersion(any()) } returns true
             },
-            webViewLayerValidator = WebViewLayerValidator(),
+            webViewLayerValidator = WebViewLayerValidator(dynamicParamsLoadingStrategyValidator = mockk()),
             learnedHostsStore = mockk(relaxed = true) {
                 every { hosts(any()) } returns listOf("learned-cdn.mindbox.ru")
             },

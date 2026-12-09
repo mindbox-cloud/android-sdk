@@ -482,7 +482,8 @@ internal class MobileConfigSerializationManagerTest {
             baseUrl = baseUrl,
             contentUrl = contentUrl,
             type = "webview",
-            params = mapOf("formId" to formId)
+            params = mapOf("formId" to formId),
+            dynamicParamsLoadingStrategy = null
         )
         val expectedResult = InAppStub.getFormDto().copy(
             variants = listOf(
