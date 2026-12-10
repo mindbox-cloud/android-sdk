@@ -1,6 +1,8 @@
 package cloud.mindbox.mobile_sdk.di
 
+import android.app.Application
 import cloud.mindbox.mobile_sdk.di.modules.AppModule
+import io.mockk.every
 import io.mockk.mockk
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -9,11 +11,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-internal fun resetMindboxDI() {
-    MindboxDI::class.java.getDeclaredField("deferredActions").apply {
+private fun deferredActions(): MutableMap<*, *> =
+    MindboxDI::class.java.getDeclaredField("deferredActions").run {
         isAccessible = true
-        (get(MindboxDI) as MutableMap<*, *>).clear()
+        get(MindboxDI) as MutableMap<*, *>
     }
+
+internal fun resetMindboxDI() {
+    deferredActions().clear()
     MindboxDI::class.java.getDeclaredField("appModule").apply {
         isAccessible = true
         set(MindboxDI, null)
@@ -56,6 +61,40 @@ class MindboxDITest {
         MindboxDI.install(appModule)
 
         assertSame(appModule, receiver)
+    }
+
+    @Test
+    fun `deferred action runs once DI is initialized by init`() {
+        val application = mockk<Application>(relaxed = true) {
+            every { applicationContext } returns this
+        }
+        var receiver: AppModule? = null
+        MindboxDI.runWhenInitialized("first") { receiver = this }
+
+        MindboxDI.init(application)
+
+        assertTrue(MindboxDI.isInitialized())
+        assertSame(MindboxDI.appModule, receiver)
+    }
+
+    @Test
+    fun `deferred action runs when DI is already initialized`() {
+        var isInitializedInsideAction = false
+        MindboxDI.runWhenInitialized("first") { isInitializedInsideAction = MindboxDI.isInitialized() }
+
+        MindboxDI.install(appModule)
+
+        assertTrue(isInitializedInsideAction)
+    }
+
+    @Test
+    fun `deferred actions are released once DI is initialized`() {
+        MindboxDI.runWhenInitialized("first") { executed += "first" }
+        MindboxDI.runWhenInitialized("second") { executed += "second" }
+
+        MindboxDI.install(appModule)
+
+        assertTrue(deferredActions().isEmpty())
     }
 
     @Test
