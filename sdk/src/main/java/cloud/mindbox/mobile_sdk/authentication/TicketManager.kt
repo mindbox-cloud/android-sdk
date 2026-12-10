@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.authentication
 
+import cloud.mindbox.mobile_sdk.logger.mindboxLogE
 import cloud.mindbox.mobile_sdk.logger.mindboxLogI
 import cloud.mindbox.mobile_sdk.logger.mindboxLogW
 import cloud.mindbox.mobile_sdk.models.Milliseconds
@@ -37,7 +38,10 @@ internal class TicketManager(
             withTimeoutOrNull(timeout.interval.milliseconds) { awaitProviderAnswer(currentProvider) }
         } ?: TicketRequestResult.Timeout
         when (result) {
-            is TicketRequestResult.Received -> mindboxLogI("Ticket requested: provider returned a ticket")
+            is TicketRequestResult.Received -> {
+                mindboxLogI("Ticket requested: provider returned a ticket")
+                mindboxLogE("TEMPORARY, remove before release. Ticket: ${result.ticket}")
+            }
             TicketRequestResult.NoTicket -> mindboxLogI("Ticket requested: provider returned no ticket")
             TicketRequestResult.Timeout -> mindboxLogW("Ticket requested: provider did not answer in ${timeout.interval} ms")
             is TicketRequestResult.ProviderFailed -> mindboxLogW("Ticket requested: provider failed with ${result.errorName}")
