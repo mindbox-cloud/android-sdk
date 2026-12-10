@@ -53,6 +53,7 @@ internal class InAppMessageViewDisplayerImpl(
         LoggingInAppCallback()
     )
 
+    @Volatile
     private var inAppCallback: InAppCallback = defaultCallback
 
     private val inAppQueue = LinkedList<InAppTypeWrapper<InAppType>>()
