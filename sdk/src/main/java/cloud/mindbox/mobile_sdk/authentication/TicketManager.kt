@@ -44,7 +44,7 @@ internal class TicketManager(
             }
             TicketRequestResult.NoTicket -> mindboxLogI("Ticket requested: provider returned no ticket")
             TicketRequestResult.Timeout -> mindboxLogW("Ticket requested: provider did not answer in ${timeout.interval} ms")
-            is TicketRequestResult.ProviderFailed -> mindboxLogW("Ticket requested: provider failed with ${result.errorName}")
+            is TicketRequestResult.ProviderFailed -> mindboxLogW("Ticket requested: provider failed with ${result.error}")
         }
         return (result as? TicketRequestResult.Received)?.ticket
     }
@@ -58,15 +58,18 @@ internal class TicketManager(
 
     private suspend fun awaitProviderAnswer(provider: TicketProvider): TicketRequestResult {
         val answer = CompletableDeferred<TicketRequestResult>()
-        val request = TicketRequest { ticket ->
-            val result = ticket?.let(TicketRequestResult::Received) ?: TicketRequestResult.NoTicket
+        val completeAnswer = { result: TicketRequestResult ->
             if (!answer.complete(result)) {
                 mindboxLogW("Ticket provider answered after the request ended, the answer is ignored")
             }
         }
+        val request = TicketRequest(
+            onResult = { ticket -> completeAnswer(ticket?.let(TicketRequestResult::Received) ?: TicketRequestResult.NoTicket) },
+            onError = { error -> completeAnswer(TicketRequestResult.ProviderFailed(error.describe())) },
+        )
         scope().launch(Dispatchers.IO) {
             runCatching { provider.requestTicket(request) }
-                .onFailure { error -> answer.complete(TicketRequestResult.ProviderFailed(error.javaClass.simpleName)) }
+                .onFailure { error -> answer.complete(TicketRequestResult.ProviderFailed(error.describe())) }
         }
         return try {
             answer.await()
@@ -82,6 +85,8 @@ internal class TicketManager(
 
         data object Timeout : TicketRequestResult()
 
-        class ProviderFailed(val errorName: String) : TicketRequestResult()
+        class ProviderFailed(val error: String) : TicketRequestResult()
     }
+
+    private fun Throwable.describe(): String = message?.let { "${javaClass.simpleName}: $it" } ?: javaClass.simpleName
 }
