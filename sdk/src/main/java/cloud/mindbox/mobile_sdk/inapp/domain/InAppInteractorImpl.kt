@@ -25,6 +25,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
+import cloud.mindbox.mobile_sdk.inapp.domain.models.dynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.logger.MindboxLog
 import cloud.mindbox.mobile_sdk.millisToTimeSpan
 import cloud.mindbox.mobile_sdk.models.ConfigVersion
@@ -179,7 +180,7 @@ internal class InAppInteractorImpl(
             .also { showable -> logInAppsFilteredByABTests(logLabel = "Place '$placeSystemName'", candidates = matched, showable = showable) }
             .let { inAppFrequencyManager.filterInAppsFrequency(it) }
             .sortByPriority()
-            .firstOrNull { candidate -> candidate.embeddedVariantFor(placeSystemName) != null }
+            .firstOrNull { candidate -> candidate.isShowableInPlace(placeSystemName) }
         if (sessionStorageManager.state !== session && !isRetryAfterSessionReset) {
             return resolveAgainForNewSession(placeSystemName, "while its candidates were checked")
         }
@@ -253,6 +254,15 @@ internal class InAppInteractorImpl(
         return layers.any { layer -> layer is Layer.WebViewLayer }
     }
 
+    private fun InApp.isShowableInPlace(place: PlaceKey): Boolean {
+        val variant = embeddedVariantFor(place) ?: return false
+        if (variant.dynamicParamsLoadingStrategy() != null) {
+            logI("Place '$place': in-app $id loads dynamic params, which is not supported yet, skipping it")
+            return false
+        }
+        return true
+    }
+
     private fun InApp.embeddedVariantFor(place: PlaceKey): InAppType.Embedded? =
         form.variants
             .filterIsInstance<InAppType.Embedded>()
@@ -309,6 +319,10 @@ internal class InAppInteractorImpl(
             logE("In-app $inAppId is drawn inside the host layout and is never shown as an overlay")
             return null
         }
+        if (variant.dynamicParamsLoadingStrategy() != null) {
+            logI("In-app $inAppId loads dynamic params, which is not supported yet")
+            return null
+        }
         return InAppToShow(inApp, variant)
     }
 
@@ -337,8 +351,13 @@ internal class InAppInteractorImpl(
                 logI("Requested id $id is not in the config (or filtered by sdkVersion), cutting it")
                 continue
             }
-            if (inApp.firstOverlayVariant() == null) {
+            val variant = inApp.firstOverlayVariant()
+            if (variant == null) {
                 logI("Requested id $id has no overlay variant to draw, cutting it")
+                continue
+            }
+            if (variant.dynamicParamsLoadingStrategy() != null) {
+                logI("Requested id $id loads dynamic params, which is not supported yet, cutting it")
                 continue
             }
             matchedById[id] = matchesRequestedTargeting(inApp)

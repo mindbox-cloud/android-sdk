@@ -654,6 +654,7 @@ public object Mindbox : MindboxLog {
         Stopwatch.start(Stopwatch.INIT_SDK)
 
         initComponents(context.applicationContext)
+        configuration.ticketProvider?.let(MindboxDI.appModule.ticketManager::setProvider)
         // Prewarm stage 1: head start for webview in-apps from the cached config
         // (mirrors the iOS SDK's init-time prewarm; a real show always preempts it).
         MindboxDI.appModule.inAppWebViewPrewarmManager.prewarmOnInit()

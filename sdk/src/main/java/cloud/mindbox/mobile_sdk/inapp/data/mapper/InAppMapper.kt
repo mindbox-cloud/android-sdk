@@ -3,6 +3,7 @@ package cloud.mindbox.mobile_sdk.inapp.data.mapper
 import cloud.mindbox.mobile_sdk.convertToZonedDateTime
 import cloud.mindbox.mobile_sdk.enumValue
 import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto
+import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto.LayerDto.WebViewLayerDto.DynamicParamsLoadingStrategyDto
 import cloud.mindbox.mobile_sdk.inapp.data.dto.ElementDto
 import cloud.mindbox.mobile_sdk.inapp.data.dto.GeoTargetingDto
 import cloud.mindbox.mobile_sdk.inapp.data.dto.PayloadDto
@@ -124,7 +125,21 @@ internal class InAppMapper {
                         baseUrl = layerDto.baseUrl,
                         contentUrl = layerDto.contentUrl,
                         params = layerDto.params ?: emptyMap(),
-                        type = layerDto.type
+                        type = layerDto.type,
+                        dynamicParamsLoadingStrategy = layerDto.dynamicParamsLoadingStrategy?.let { strategyDto ->
+                            when (strategyDto.type) {
+                                DynamicParamsLoadingStrategyDto.BY_OPERATION_TYPE_JSON_NAME -> {
+                                    DynamicParamsLoadingStrategy.ByOperation(
+                                        withTicket = strategyDto.ticket!!.required!!,
+                                        ticketTimeout = TimeSpan.fromStringOrNull(strategyDto.ticket.timeout).toMilliseconds()!!,
+                                    )
+                                }
+
+                                else -> {
+                                    error("Unknown dynamic params loading strategy cannot be mapped. Should never happen because of validators")
+                                }
+                            }
+                        },
                     )
                 }
 
@@ -280,6 +295,7 @@ internal class InAppMapper {
                                             layers = mapBackgroundLayers(
                                                 payloadDto.content?.background?.layers
                                                     ?.filterIsInstance<BackgroundDto.LayerDto.WebViewLayerDto>()
+                                                    ?.take(1)
                                             ),
                                             frequency = Frequency(getDelay(inAppDto.frequency)),
                                             tags = inAppDto.tags?.takeIf { it.isNotEmpty() },

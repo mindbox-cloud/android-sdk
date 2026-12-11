@@ -1,13 +1,25 @@
 package cloud.mindbox.mobile_sdk.inapp.data.validators
 
 import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto
+import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto.LayerDto.WebViewLayerDto.DynamicParamsLoadingStrategyDto
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 internal class WebViewLayerValidatorTest {
 
-    private val webViewLayerValidator = WebViewLayerValidator()
+    private val strategyValidator = mockk<DynamicParamsLoadingStrategyValidator>()
+    private val webViewLayerValidator = WebViewLayerValidator(strategyValidator)
+    private val validLayer = BackgroundDto.LayerDto.WebViewLayerDto(
+        baseUrl = "https://inapp.local/popup",
+        contentUrl = "https://inapp-dev.html",
+        type = "webview",
+        params = null,
+        dynamicParamsLoadingStrategy = null
+    )
 
     @Test
     fun `isValid returns true for valid WebViewLayerDto`() {
@@ -15,7 +27,8 @@ internal class WebViewLayerValidatorTest {
             baseUrl = "https://inapp.local/popup",
             contentUrl = "https://inapp-dev.html",
             type = "webview",
-            params = mapOf("formId" to "73379")
+            params = mapOf("formId" to "73379"),
+            dynamicParamsLoadingStrategy = null
         )
         assertTrue(webViewLayerValidator.isValid(webViewLayerDto))
     }
@@ -26,7 +39,8 @@ internal class WebViewLayerValidatorTest {
             baseUrl = "https://inapp.local/popup",
             contentUrl = "https://inapp-dev.html",
             type = "webview",
-            params = null
+            params = null,
+            dynamicParamsLoadingStrategy = null
         )
         assertTrue(webViewLayerValidator.isValid(webViewLayerDto))
     }
@@ -37,7 +51,8 @@ internal class WebViewLayerValidatorTest {
             baseUrl = null,
             contentUrl = "https://inapp-dev.html",
             type = "webview",
-            params = null
+            params = null,
+            dynamicParamsLoadingStrategy = null
         )
         assertFalse(webViewLayerValidator.isValid(webViewLayerDto))
     }
@@ -48,7 +63,8 @@ internal class WebViewLayerValidatorTest {
             baseUrl = "   ",
             contentUrl = "https://inapp-dev.html",
             type = "webview",
-            params = null
+            params = null,
+            dynamicParamsLoadingStrategy = null
         )
         assertFalse(webViewLayerValidator.isValid(webViewLayerDto))
     }
@@ -59,7 +75,8 @@ internal class WebViewLayerValidatorTest {
             baseUrl = "https://inapp.local/popup",
             contentUrl = null,
             type = "webview",
-            params = null
+            params = null,
+            dynamicParamsLoadingStrategy = null
         )
         assertFalse(webViewLayerValidator.isValid(webViewLayerDto))
     }
@@ -70,7 +87,8 @@ internal class WebViewLayerValidatorTest {
             baseUrl = "https://inapp.local/popup",
             contentUrl = "https://inapp-dev.html",
             type = "image",
-            params = null
+            params = null,
+            dynamicParamsLoadingStrategy = null
         )
         assertFalse(webViewLayerValidator.isValid(webViewLayerDto))
     }
@@ -81,12 +99,34 @@ internal class WebViewLayerValidatorTest {
     }
 
     @Test
+    fun `isValid does not check a strategy the layer does not have`() {
+        assertTrue(webViewLayerValidator.isValid(validLayer))
+        verify(exactly = 0) { strategyValidator.isValid(any()) }
+    }
+
+    @Test
+    fun `isValid accepts a layer with a valid strategy and rejects a layer with an invalid one`() {
+        val strategy = DynamicParamsLoadingStrategyDto(
+            type = DynamicParamsLoadingStrategyDto.BY_OPERATION_TYPE_JSON_NAME,
+            ticket = null,
+        )
+        val layer = validLayer.copy(dynamicParamsLoadingStrategy = strategy)
+
+        every { strategyValidator.isValid(strategy) } returns true
+        assertTrue(webViewLayerValidator.isValid(layer))
+
+        every { strategyValidator.isValid(strategy) } returns false
+        assertFalse(webViewLayerValidator.isValid(layer))
+    }
+
+    @Test
     fun `isValid returns false when contentUrl is blank`() {
         val webViewLayerDto = BackgroundDto.LayerDto.WebViewLayerDto(
             baseUrl = "https://inapp.local/popup",
             contentUrl = "   ",
             type = "webview",
-            params = null
+            params = null,
+            dynamicParamsLoadingStrategy = null
         )
         assertFalse(webViewLayerValidator.isValid(webViewLayerDto))
     }

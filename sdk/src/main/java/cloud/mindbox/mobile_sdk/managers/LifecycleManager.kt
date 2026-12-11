@@ -19,6 +19,9 @@ import cloud.mindbox.mobile_sdk.models.LINK
 import cloud.mindbox.mobile_sdk.models.PUSH
 import cloud.mindbox.mobile_sdk.pushes.PushNotificationManager.IS_OPENED_FROM_PUSH_BUNDLE_KEY
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Collections
 import java.util.Timer
 import java.util.WeakHashMap
@@ -127,6 +130,10 @@ internal class LifecycleManager internal constructor(
 
     private var isResumeTracked = false
 
+    private val activityResumedState = MutableStateFlow(true)
+
+    val hasResumedActivityState: StateFlow<Boolean> = activityResumedState.asStateFlow()
+
     @get:MainThread
     val hasResumedActivity: Boolean
         get() = resumedActivities.isNotEmpty() || !isResumeTracked
@@ -201,6 +208,7 @@ internal class LifecycleManager internal constructor(
         val wasNoneResumed = resumedActivities.isEmpty()
         resumedActivities.add(activity)
         isResumeTracked = true
+        activityResumedState.value = true
         callbacks?.onActivityResumed(activity)
         if (wasNoneResumed) loggingRunCatching { callbacks?.onActivityResumedWhenNoneWas(activity) }
     }
@@ -210,6 +218,7 @@ internal class LifecycleManager internal constructor(
         isCurrentActivityResumed = false
         resumedActivities.remove(activity)
         isResumeTracked = true
+        activityResumedState.value = resumedActivities.isNotEmpty()
         callbacks?.onActivityPaused(activity)
     }
 

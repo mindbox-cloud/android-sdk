@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import cloud.mindbox.mobile_sdk.annotations.MindboxWrapperApi
+import cloud.mindbox.mobile_sdk.authentication.TicketProvider
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.managers.SharedPreferencesManager
 import cloud.mindbox.mobile_sdk.models.IntegrationFrameworkHeader
@@ -28,6 +29,7 @@ public class MindboxConfiguration private constructor(
     internal val disableTrackingIds: Boolean,
     internal val operationsDomain: String? = null,
     internal val integrationFramework: String? = null,
+    internal val ticketProvider: TicketProvider? = null,
 ) {
 
     public constructor(builder: Builder) : this(
@@ -45,6 +47,7 @@ public class MindboxConfiguration private constructor(
         disableTrackingIds = builder.disableTrackingIds,
         operationsDomain = builder.operationsDomain,
         integrationFramework = builder.integrationFramework?.let(IntegrationFrameworkHeader::normalize),
+        ticketProvider = builder.ticketProvider,
     )
 
     internal fun copy(
@@ -62,6 +65,7 @@ public class MindboxConfiguration private constructor(
         disableTrackingIds: Boolean = this.disableTrackingIds,
         operationsDomain: String? = this.operationsDomain,
         integrationFramework: String? = this.integrationFramework,
+        ticketProvider: TicketProvider? = this.ticketProvider,
     ) = MindboxConfiguration(
         previousInstallationId = previousInstallationId,
         previousDeviceUUID = previousDeviceUUID,
@@ -77,6 +81,7 @@ public class MindboxConfiguration private constructor(
         disableTrackingIds = disableTrackingIds,
         operationsDomain = operationsDomain,
         integrationFramework = integrationFramework,
+        ticketProvider = ticketProvider,
     )
 
     override fun toString(): String {
@@ -121,6 +126,8 @@ public class MindboxConfiguration private constructor(
         internal var disableTrackingIds: Boolean = false
         internal var operationsDomain: String? = null
         internal var integrationFramework: String? = null
+            private set
+        internal var ticketProvider: TicketProvider? = null
             private set
 
         /**
@@ -247,6 +254,18 @@ public class MindboxConfiguration private constructor(
          */
         public fun operationsDomain(operationsDomain: String): Builder {
             this.operationsDomain = operationsDomain.trim().takeIf { it.isNotBlank() }
+            return this
+        }
+
+        /**
+         * Sets the function that supplies authentication tickets for personalized in-apps.
+         *
+         * The SDK calls it each time it needs a ticket and never stores the result. Initialization
+         * with a configuration that has a provider replaces the current one, a configuration without
+         * it keeps the current one.
+         */
+        public fun ticketProvider(ticketProvider: TicketProvider): Builder {
+            this.ticketProvider = ticketProvider
             return this
         }
 

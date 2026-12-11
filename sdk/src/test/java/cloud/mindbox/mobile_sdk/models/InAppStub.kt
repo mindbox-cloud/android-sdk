@@ -358,7 +358,8 @@ internal class InAppStub {
                             baseUrl = "https://blocks.local/base",
                             contentUrl = "https://blocks.local/items.html",
                             type = "webview",
-                            params = mapOf("items" to "[]")
+                            params = mapOf("items" to "[]"),
+                            dynamicParamsLoadingStrategy = null
                         )
                     )
                 )

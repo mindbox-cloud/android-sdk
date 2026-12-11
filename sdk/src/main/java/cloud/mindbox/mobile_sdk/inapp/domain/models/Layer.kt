@@ -27,6 +27,7 @@ internal sealed class Layer {
         val baseUrl: String?,
         val contentUrl: String?,
         val type: String?,
-        val params: Map<String, String> = emptyMap()
+        val params: Map<String, String> = emptyMap(),
+        val dynamicParamsLoadingStrategy: DynamicParamsLoadingStrategy? = null,
     ) : Layer()
 }
