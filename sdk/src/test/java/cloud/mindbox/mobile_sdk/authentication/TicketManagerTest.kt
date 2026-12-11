@@ -14,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.measureTime
 
@@ -55,6 +56,20 @@ class TicketManagerTest {
         manager.setProvider { error("backend is down") }
 
         assertNull(manager.requestTicket(timeout))
+    }
+
+    @Test
+    fun `a rejection ends the request at once without a ticket`() = runTest {
+        val manager = ticketManager()
+        manager.setProvider { request ->
+            thread { request.reject(IllegalStateException("backend is down")) }
+        }
+
+        val ticket: String?
+        val elapsed = measureTime { ticket = withContext(Dispatchers.Default) { manager.requestTicket(Milliseconds(5_000L)) } }
+
+        assertNull(ticket)
+        assertTrue("took $elapsed", elapsed < 1_000.milliseconds)
     }
 
     @Test
