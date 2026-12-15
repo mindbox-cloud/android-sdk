@@ -5,6 +5,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import cloud.mindbox.mobile_sdk.Mindbox
 import android.app.Application
@@ -154,6 +155,27 @@ class WebViewInAppViewHolderTest {
         field.isAccessible = true
         val shownWebView = (field.get(holder) as WebViewController).view as WebView
         await { shadowOf(shownWebView).lastLoadDataWithBaseURL != null }
+    }
+
+    @Test
+    fun `pushes reach the page in the order they were made even before the sdk dispatcher runs`() {
+        showAndAwaitPageLoad()
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        mainLooper.idle()
+        val originalScope = Mindbox.mindboxScope
+        try {
+            setMindboxScope(CoroutineScope(StandardTestDispatcher()))
+
+            holder.push(WebViewAction.CART_CHANGED, """{"cart":[1]}""")
+            holder.push(WebViewAction.CART_CHANGED, """{"cart":[2]}""")
+
+            mainLooper.runOneTask()
+            assertEquals("""{"cart":[1]}""", lastOutgoingMessage()?.get("payload")?.asString)
+            mainLooper.runOneTask()
+            assertEquals("""{"cart":[2]}""", lastOutgoingMessage()?.get("payload")?.asString)
+        } finally {
+            setMindboxScope(originalScope)
+        }
     }
 
     private fun await(timeoutMs: Long = 5_000L, condition: () -> Boolean) {

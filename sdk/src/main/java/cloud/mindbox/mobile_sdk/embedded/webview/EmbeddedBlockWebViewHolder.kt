@@ -61,6 +61,7 @@ import com.google.gson.JsonArray
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,6 +78,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(InternalMindboxApi::class)
 internal class EmbeddedBlockWebViewHolder(
@@ -498,9 +500,9 @@ internal class EmbeddedBlockWebViewHolder(
     override fun push(action: WebViewAction, payload: String) {
         if (isReleased) return
         val controller = webViewController ?: return
-        Mindbox.mindboxScope.launch {
+        Mindbox.mindboxScope.launch(start = CoroutineStart.UNDISPATCHED) {
             loggingRunCatchingSuspending {
-                val response = withTimeoutOrNull(Constants.WebView.readyTimeout.interval) {
+                val response = withTimeoutOrNull(Constants.WebView.readyTimeout.interval.milliseconds) {
                     sendActionAndAwaitResponse(controller, BridgeMessage.createAction(action, payload))
                 }
                 mindboxLogI(
