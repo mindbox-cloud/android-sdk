@@ -82,9 +82,15 @@ internal class CartManager(
     private fun readProductList(bodyJson: () -> String): JsonArray? =
         loggingRunCatching(defaultValue = null) { bodyJson().productListOrNull() }
 
+    fun clear() = synchronized(storeLock) {
+        lastStoredCallNumber = lastCallNumber.get() + 1
+        MindboxPreferences.cart = ""
+        mindboxLogI("Cart: cleared, the SDK is initialized for another domain or endpoint")
+    }
+
     private fun store(callNumber: Long, name: String, productList: JsonArray) = synchronized(storeLock) {
         if (callNumber < lastStoredCallNumber) {
-            mindboxLogI("Cart: '$name' call #$callNumber skipped, a later call was stored after it")
+            mindboxLogI("Cart: '$name' call #$callNumber skipped, the cart was cleared or a later call was stored after it")
             return@synchronized
         }
         lastStoredCallNumber = callNumber

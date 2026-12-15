@@ -692,10 +692,11 @@ public object Mindbox : MindboxLog {
             logI("init. checkResult: $checkResult")
             if (checkResult != ConfigUpdate.NOT_UPDATED && !MindboxPreferences.isFirstInitialize) {
                 logI("init. softReinitialization")
+                if (checkResult == ConfigUpdate.UPDATED_DOMAIN_OR_ENDPOINT) loggingRunCatching { cartManager.clear() }
                 softReinitialization(context.applicationContext)
             }
 
-            if (checkResult == ConfigUpdate.UPDATED) {
+            if (checkResult == ConfigUpdate.UPDATED || checkResult == ConfigUpdate.UPDATED_DOMAIN_OR_ENDPOINT) {
                 initializePushServices(context)
                 firstInitialization(context.applicationContext, validatedConfiguration)
             } else {
@@ -1443,7 +1444,8 @@ public object Mindbox : MindboxLog {
         }
     }
 
-    private fun checkConfig(
+    @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
+    internal fun checkConfig(
         newConfiguration: MindboxConfiguration,
     ): ConfigUpdate = LoggingExceptionHandler.runCatching(ConfigUpdate.UPDATED) {
         MindboxLoggerImpl.d(
@@ -1466,7 +1468,7 @@ public object Mindbox : MindboxLog {
                         "isShouldCreateCustomerChanged: $isShouldCreateCustomerChanged"
                 )
                 when {
-                    isUrlChanged || isEndpointChanged -> ConfigUpdate.UPDATED
+                    isUrlChanged || isEndpointChanged -> ConfigUpdate.UPDATED_DOMAIN_OR_ENDPOINT
                     !isShouldCreateCustomerChanged -> ConfigUpdate.NOT_UPDATED
                     currentConfiguration.shouldCreateCustomer &&
                         !newConfiguration.shouldCreateCustomer -> ConfigUpdate.UPDATED_SCC

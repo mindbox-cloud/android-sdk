@@ -184,6 +184,58 @@ internal class CartManagerTest {
     }
 
     @Test
+    fun `clear empties the stored cart`() = runTest {
+        val manager = createManager()
+        manager.onOperation(CART_OPERATION) { """{"productList":$TWO_LINES}""" }
+        advanceUntilIdle()
+
+        manager.clear()
+
+        assertEquals("", storedCart)
+    }
+
+    @Test
+    fun `a call that had not run yet when the cart was cleared is not stored`() {
+        val held = HeldDispatcher()
+        val manager = CartManager(configRepository, registry, Gson()) { CoroutineScope(held) }
+        manager.onOperation(CART_OPERATION) { """{"productList":$TWO_LINES}""" }
+
+        manager.clear()
+        held.tasks.single().run()
+
+        assertEquals("", storedCart)
+        assertEquals(emptyList<Pair<WebViewAction, String>>(), page.received)
+    }
+
+    @Test
+    fun `a call made after the cart was cleared is stored`() = runTest {
+        val manager = createManager()
+        manager.onOperation(CART_OPERATION) { """{"productList":$TWO_LINES}""" }
+        advanceUntilIdle()
+        manager.clear()
+
+        manager.onOperation(CART_OPERATION) { """{"productList":$ONE_LINE}""" }
+        advanceUntilIdle()
+
+        assertEquals(ONE_LINE, storedCart)
+    }
+
+    @Test
+    fun `a call kept before the config is not stored after the cart was cleared`() = runTest {
+        val config = noConfigYet()
+        val manager = createManager()
+        manager.onOperation(CART_OPERATION) { """{"productList":$TWO_LINES}""" }
+        advanceUntilIdle()
+
+        manager.clear()
+        config.complete(cartOperation(CART_OPERATION))
+        advanceUntilIdle()
+
+        assertEquals("", storedCart)
+        assertEquals(emptyList<Pair<WebViewAction, String>>(), page.received)
+    }
+
+    @Test
     fun `nothing is stored when the config names no set cart operation`() = runTest {
         coEvery { configRepository.getOperations() } returns emptyMap()
         val manager = createManager()
