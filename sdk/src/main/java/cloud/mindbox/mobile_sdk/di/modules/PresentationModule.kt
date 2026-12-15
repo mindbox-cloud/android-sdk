@@ -1,10 +1,12 @@
 package cloud.mindbox.mobile_sdk.di.modules
 
+import cloud.mindbox.mobile_sdk.Mindbox
 import cloud.mindbox.mobile_sdk.embedded.EmbeddedBlockContentStore
 import cloud.mindbox.mobile_sdk.embedded.EmbeddedBlocksRegistry
 import cloud.mindbox.mobile_sdk.embedded.EmbeddedBlocksRegistryImpl
 import cloud.mindbox.mobile_sdk.inapp.presentation.*
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.*
+import cloud.mindbox.mobile_sdk.managers.CartManager
 import kotlinx.coroutines.Dispatchers
 
 internal fun PresentationModule(
@@ -77,5 +79,9 @@ internal fun PresentationModule(
 
     override val webViewLocalStateStore: WebViewLocalStateStore by lazy {
         WebViewLocalStateStore(appContext)
+    }
+
+    override val cartManager: CartManager by lazy {
+        CartManager(mobileConfigRepository, webPageRegistry, gson) { Mindbox.mindboxScope }
     }
 }

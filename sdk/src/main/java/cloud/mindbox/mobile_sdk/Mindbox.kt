@@ -92,6 +92,7 @@ public object Mindbox : MindboxLog {
 
     private val userVisitManager: UserVisitManager by mindboxInject { userVisitManager }
     private val timeProvider by mindboxInject { timeProvider }
+    private val cartManager by mindboxInject { cartManager }
     private val trackingIdsResolver by mindboxInject { trackingIdsResolver }
     private val deviceUuidResolver by mindboxInject { deviceUuidResolver }
 
@@ -1083,6 +1084,7 @@ public object Mindbox : MindboxLog {
                 "operationSystemName: $operationSystemName, classOfV: ${classOfV.simpleName}"
         )
         if (validateOperation(operationSystemName)) {
+            interceptCart(operationSystemName) { MindboxEventManager.operationBodyJson(operationBody) }
             mindboxScope.launch {
                 InitializeLock.await(InitializeLock.State.APP_STARTED)
 
@@ -1119,6 +1121,7 @@ public object Mindbox : MindboxLog {
                 "operationSystemName: $operationSystemName, operationBodyJson: $operationBodyJson"
         )
         if (validateOperation(operationSystemName)) {
+            interceptCart(operationSystemName) { operationBodyJson }
             mindboxScope.launch {
                 InitializeLock.await(InitializeLock.State.APP_STARTED)
                 MindboxEventManager.syncOperation(
@@ -1296,11 +1299,16 @@ public object Mindbox : MindboxLog {
     ) {
         MindboxLoggerImpl.d(this, "asyncOperation. operationBodyJson: $operationBodyJson")
         if (validateOperation(operationSystemName)) {
+            interceptCart(operationSystemName) { operationBodyJson }
             initScope.launch {
                 InitializeLock.await(InitializeLock.State.APP_STARTED)
                 MindboxEventManager.asyncOperation(context, operationSystemName, operationBodyJson)
             }
         }
+    }
+
+    private fun interceptCart(operationSystemName: String, bodyJson: () -> String) = loggingRunCatching {
+        cartManager.onOperation(operationSystemName, bodyJson)
     }
 
     private fun validateOperation(

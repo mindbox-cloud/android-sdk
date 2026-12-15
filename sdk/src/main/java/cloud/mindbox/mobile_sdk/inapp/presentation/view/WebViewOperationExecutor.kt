@@ -1,9 +1,11 @@
 package cloud.mindbox.mobile_sdk.inapp.presentation.view
 
 import android.app.Application
+import cloud.mindbox.mobile_sdk.di.mindboxInject
 import cloud.mindbox.mobile_sdk.logger.mindboxLogW
 import cloud.mindbox.mobile_sdk.managers.MindboxEventManager
 import cloud.mindbox.mobile_sdk.models.MindboxError
+import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
 import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -38,7 +40,10 @@ internal interface WebViewOperationSender {
 
 internal object MindboxWebViewOperationSender : WebViewOperationSender {
 
+    private val cartManager by mindboxInject { cartManager }
+
     override fun asyncOperation(context: Application, name: String, body: String) {
+        interceptCart(name, body)
         MindboxEventManager.asyncOperation(context = context, name = name, body = body)
     }
 
@@ -48,7 +53,12 @@ internal object MindboxWebViewOperationSender : WebViewOperationSender {
         onSuccess: (String) -> Unit,
         onError: (MindboxError) -> Unit,
     ) {
+        interceptCart(name, body)
         MindboxEventManager.syncOperation(name = name, bodyJson = body, onSuccess = onSuccess, onError = onError)
+    }
+
+    private fun interceptCart(name: String, body: String) = loggingRunCatching {
+        cartManager.onOperation(name) { body }
     }
 }
 
