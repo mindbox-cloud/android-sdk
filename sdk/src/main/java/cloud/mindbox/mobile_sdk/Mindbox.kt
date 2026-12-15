@@ -92,6 +92,7 @@ public object Mindbox : MindboxLog {
 
     private val userVisitManager: UserVisitManager by mindboxInject { userVisitManager }
     private val timeProvider by mindboxInject { timeProvider }
+    private val cartManager by mindboxInject { cartManager }
     private val trackingIdsResolver by mindboxInject { trackingIdsResolver }
     private val deviceUuidResolver by mindboxInject { deviceUuidResolver }
 
@@ -691,10 +692,11 @@ public object Mindbox : MindboxLog {
             logI("init. checkResult: $checkResult")
             if (checkResult != ConfigUpdate.NOT_UPDATED && !MindboxPreferences.isFirstInitialize) {
                 logI("init. softReinitialization")
+                if (checkResult == ConfigUpdate.UPDATED_DOMAIN_OR_ENDPOINT) loggingRunCatching { cartManager.clear() }
                 softReinitialization(context.applicationContext)
             }
 
-            if (checkResult == ConfigUpdate.UPDATED) {
+            if (checkResult == ConfigUpdate.UPDATED || checkResult == ConfigUpdate.UPDATED_DOMAIN_OR_ENDPOINT) {
                 initializePushServices(context)
                 firstInitialization(context.applicationContext, validatedConfiguration)
             } else {
@@ -1083,6 +1085,7 @@ public object Mindbox : MindboxLog {
                 "operationSystemName: $operationSystemName, classOfV: ${classOfV.simpleName}"
         )
         if (validateOperation(operationSystemName)) {
+            interceptCart(operationSystemName) { MindboxEventManager.operationBodyJson(operationBody) }
             mindboxScope.launch {
                 InitializeLock.await(InitializeLock.State.APP_STARTED)
 
@@ -1119,6 +1122,7 @@ public object Mindbox : MindboxLog {
                 "operationSystemName: $operationSystemName, operationBodyJson: $operationBodyJson"
         )
         if (validateOperation(operationSystemName)) {
+            interceptCart(operationSystemName) { operationBodyJson }
             mindboxScope.launch {
                 InitializeLock.await(InitializeLock.State.APP_STARTED)
                 MindboxEventManager.syncOperation(
@@ -1296,11 +1300,16 @@ public object Mindbox : MindboxLog {
     ) {
         MindboxLoggerImpl.d(this, "asyncOperation. operationBodyJson: $operationBodyJson")
         if (validateOperation(operationSystemName)) {
+            interceptCart(operationSystemName) { operationBodyJson }
             initScope.launch {
                 InitializeLock.await(InitializeLock.State.APP_STARTED)
                 MindboxEventManager.asyncOperation(context, operationSystemName, operationBodyJson)
             }
         }
+    }
+
+    private fun interceptCart(operationSystemName: String, bodyJson: () -> String) = loggingRunCatching {
+        cartManager.onOperation(operationSystemName, bodyJson)
     }
 
     private fun validateOperation(
@@ -1435,7 +1444,8 @@ public object Mindbox : MindboxLog {
         }
     }
 
-    private fun checkConfig(
+    @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
+    internal fun checkConfig(
         newConfiguration: MindboxConfiguration,
     ): ConfigUpdate = LoggingExceptionHandler.runCatching(ConfigUpdate.UPDATED) {
         MindboxLoggerImpl.d(
@@ -1458,7 +1468,7 @@ public object Mindbox : MindboxLog {
                         "isShouldCreateCustomerChanged: $isShouldCreateCustomerChanged"
                 )
                 when {
-                    isUrlChanged || isEndpointChanged -> ConfigUpdate.UPDATED
+                    isUrlChanged || isEndpointChanged -> ConfigUpdate.UPDATED_DOMAIN_OR_ENDPOINT
                     !isShouldCreateCustomerChanged -> ConfigUpdate.NOT_UPDATED
                     currentConfiguration.shouldCreateCustomer &&
                         !newConfiguration.shouldCreateCustomer -> ConfigUpdate.UPDATED_SCC

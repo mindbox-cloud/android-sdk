@@ -53,6 +53,7 @@ class DataCollectorParamsTest {
             gson = Gson(),
             inAppId = "in-app-id",
             operation = operation,
+            cart = null,
         ).get()
         return JsonParser.parseString(payload).asJsonObject
     }

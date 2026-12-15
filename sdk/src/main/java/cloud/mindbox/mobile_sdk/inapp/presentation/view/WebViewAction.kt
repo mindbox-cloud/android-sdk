@@ -89,6 +89,9 @@ public enum class WebViewAction {
     @SerializedName("initDataUpdated")
     INIT_DATA_UPDATED,
 
+    @SerializedName("cart.changed")
+    CART_CHANGED,
+
     @SerializedName(UNKNOWN_ACTION_WIRE_NAME)
     UNKNOWN,
 }

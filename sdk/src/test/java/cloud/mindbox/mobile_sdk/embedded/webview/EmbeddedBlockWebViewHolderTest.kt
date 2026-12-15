@@ -71,6 +71,7 @@ import cloud.mindbox.mobile_sdk.Mindbox
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.BridgeErrorCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
@@ -326,6 +327,21 @@ class EmbeddedBlockWebViewHolderTest {
             payload.getAsJsonArray("items").get(0).asJsonObject.get("inAppId").asString
         )
         assertEquals("endpoint-id", payload.get("endpointId").asString)
+    }
+
+    @Test
+    fun `ready carries the stored cart and initDataUpdated does not`() {
+        val cart = JsonParser.parseString("""[{"product":{"ids":{"website":"SKU-1"}},"count":1,"priceOfLine":990}]""").asJsonArray
+        every { MindboxDI.appModule.cartManager.cart() } returns cart
+        startAndAwaitPageLoad()
+
+        postFromPage(request(action = "ready", payload = "{}"))
+        await { lastOutgoingMessage()?.get("action")?.asString == "ready" }
+        assertEquals(cart, lastOutgoingPayload()!!.get("cart"))
+
+        holder.updateParams(mapOf("items" to "[]")) {}
+        await { lastOutgoingMessage()?.get("action")?.asString == "initDataUpdated" }
+        assertFalse(lastOutgoingPayload()!!.has("cart"))
     }
 
     @Test
@@ -874,6 +890,27 @@ class EmbeddedBlockWebViewHolderTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(before, shadowOf(web).lastEvaluatedJavascript)
+    }
+
+    @Test
+    fun `pushes reach the page in the order they were made even before the sdk dispatcher runs`() {
+        startAndAwaitPageLoad()
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        mainLooper.idle()
+        val originalScope = Mindbox.mindboxScope
+        try {
+            setMindboxScope(CoroutineScope(StandardTestDispatcher()))
+
+            holder.push(WebViewAction.CART_CHANGED, """{"cart":[1]}""")
+            holder.push(WebViewAction.CART_CHANGED, """{"cart":[2]}""")
+
+            mainLooper.runOneTask()
+            assertEquals("""{"cart":[1]}""", lastOutgoingMessage()?.get("payload")?.asString)
+            mainLooper.runOneTask()
+            assertEquals("""{"cart":[2]}""", lastOutgoingMessage()?.get("payload")?.asString)
+        } finally {
+            setMindboxScope(originalScope)
+        }
     }
 
     @Test

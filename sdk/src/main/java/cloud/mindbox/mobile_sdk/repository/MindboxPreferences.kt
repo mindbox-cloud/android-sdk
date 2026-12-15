@@ -46,6 +46,7 @@ internal object MindboxPreferences {
     private const val KEY_LAST_SENT_TRACKING_IDS = "key_last_sent_tracking_ids"
     private const val KEY_INTEGRATION_FRAMEWORK = "key_integration_framework"
     private const val KEY_PUSH_DELIVERY_TASK_SUCCESS = "key_push_delivery_task_success"
+    private const val KEY_CART = "key_cart"
 
     private val prefScope = CoroutineScope(Dispatchers.Default)
 
@@ -344,6 +345,16 @@ internal object MindboxPreferences {
         set(value) {
             loggingRunCatching {
                 SharedPreferencesManager.put(KEY_EMBEDDED_BLOCK_PLACE_RECORDS, value)
+            }
+        }
+
+    var cart: String
+        get() = loggingRunCatching(defaultValue = "") {
+            SharedPreferencesManager.getString(KEY_CART, "") ?: ""
+        }
+        set(value) {
+            loggingRunCatching {
+                SharedPreferencesManager.put(KEY_CART, value)
             }
         }
 }

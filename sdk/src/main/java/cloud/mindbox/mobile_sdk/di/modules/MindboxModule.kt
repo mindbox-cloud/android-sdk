@@ -69,6 +69,7 @@ internal interface PresentationModule : MindboxModule {
     val webViewOperationSender: WebViewOperationSender
     val webViewLinkRouter: WebViewLinkRouter
     val webViewLocalStateStore: WebViewLocalStateStore
+    val cartManager: CartManager
 }
 
 internal interface DataModule : MindboxModule {

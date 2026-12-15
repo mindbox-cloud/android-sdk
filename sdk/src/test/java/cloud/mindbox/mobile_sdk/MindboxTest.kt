@@ -14,6 +14,8 @@ import cloud.mindbox.mobile_sdk.managers.DeviceUuidResolver
 import cloud.mindbox.mobile_sdk.managers.MindboxEventManager
 import cloud.mindbox.mobile_sdk.managers.TrackingIdsResolver
 import cloud.mindbox.mobile_sdk.models.AsyncEventSendResult
+import cloud.mindbox.mobile_sdk.models.ConfigUpdate
+import cloud.mindbox.mobile_sdk.models.Configuration
 import cloud.mindbox.mobile_sdk.models.EventType
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.models.Timestamp
@@ -959,5 +961,67 @@ class MindboxTest {
             setMindboxScope(originalScope)
             unmockkObject(DbManager, BackgroundWorkManager, PushDeliveryWorkManager)
         }
+    }
+
+    @Test
+    fun `init for another domain or endpoint is a domain or endpoint update`() = withSavedConfiguration(
+        savedConfiguration(domain = "api.mindbox.ru", endpointId = "app-android"),
+    ) {
+        assertEquals(ConfigUpdate.UPDATED_DOMAIN_OR_ENDPOINT, Mindbox.checkConfig(newConfiguration(domain = "api.maestra.io", endpointId = "app-android")))
+        assertEquals(ConfigUpdate.UPDATED_DOMAIN_OR_ENDPOINT, Mindbox.checkConfig(newConfiguration(domain = "api.mindbox.ru", endpointId = "other-app-android")))
+    }
+
+    @Test
+    fun `init for the same domain and endpoint is not a domain or endpoint update`() = withSavedConfiguration(
+        savedConfiguration(domain = "api.mindbox.ru", endpointId = "app-android", shouldCreateCustomer = true),
+    ) {
+        assertEquals(ConfigUpdate.NOT_UPDATED, Mindbox.checkConfig(newConfiguration(domain = "api.mindbox.ru", endpointId = "app-android", shouldCreateCustomer = true)))
+        assertEquals(ConfigUpdate.UPDATED_SCC, Mindbox.checkConfig(newConfiguration(domain = "api.mindbox.ru", endpointId = "app-android", shouldCreateCustomer = false)))
+    }
+
+    @Test
+    fun `the first init, an init with nothing saved and shouldCreateCustomer switched on are not a domain or endpoint update`() {
+        val configuration = newConfiguration(domain = "api.mindbox.ru", endpointId = "app-android")
+        withSavedConfiguration(savedConfiguration(domain = "api.mindbox.ru", endpointId = "app-android", shouldCreateCustomer = false)) {
+            assertEquals(ConfigUpdate.UPDATED, Mindbox.checkConfig(configuration))
+        }
+        withSavedConfiguration(saved = null) {
+            assertEquals(ConfigUpdate.UPDATED, Mindbox.checkConfig(configuration))
+        }
+        withSavedConfiguration(savedConfiguration(domain = "api.maestra.io", endpointId = "app-android")) {
+            every { MindboxPreferences.isFirstInitialize } returns true
+
+            assertEquals(ConfigUpdate.UPDATED, Mindbox.checkConfig(configuration))
+        }
+    }
+
+    private fun withSavedConfiguration(saved: Configuration?, block: () -> Unit) {
+        mockLogger()
+        every { MindboxPreferences.isFirstInitialize } returns false
+        mockkObject(DbManager)
+        try {
+            every { DbManager.getConfigurations() } returns saved
+            block()
+        } finally {
+            unmockkObject(DbManager)
+        }
+    }
+
+    private fun savedConfiguration(domain: String, endpointId: String, shouldCreateCustomer: Boolean = true) = Configuration(
+        previousInstallationId = "",
+        previousDeviceUUID = "",
+        endpointId = endpointId,
+        domain = domain,
+        packageName = "com.example",
+        versionName = "1.0",
+        versionCode = "1",
+        subscribeCustomerIfCreated = false,
+        shouldCreateCustomer = shouldCreateCustomer,
+    )
+
+    private fun newConfiguration(domain: String, endpointId: String, shouldCreateCustomer: Boolean = true): MindboxConfiguration = mockk {
+        every { this@mockk.domain } returns domain
+        every { this@mockk.endpointId } returns endpointId
+        every { this@mockk.shouldCreateCustomer } returns shouldCreateCustomer
     }
 }

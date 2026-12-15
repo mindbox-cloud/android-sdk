@@ -13,6 +13,8 @@ import cloud.mindbox.mobile_sdk.models.TrackVisitOrigin
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.utils.Constants
 import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.mockk.every
@@ -88,6 +90,7 @@ class DataCollectorTest {
             gson = gson,
             inAppId = "inapp-id",
             operation = sessionStorageManager.state.inAppTriggerEvent as? InAppEventType.OrdinalEvent,
+            cart = null,
         )
         val actualPayload: String = dataCollector.get()
         val actualJson: JsonObject = JsonParser.parseString(actualPayload).asJsonObject
@@ -152,6 +155,7 @@ class DataCollectorTest {
             gson = gson,
             inAppId = "inapp-id",
             operation = null,
+            cart = null,
         )
         val actualPayload: String = dataCollector.get()
         val actualJson: JsonObject = JsonParser.parseString(actualPayload).asJsonObject
@@ -201,6 +205,7 @@ class DataCollectorTest {
             gson = gson,
             inAppId = "inapp-id",
             operation = null,
+            cart = null,
         )
         val actualPayload = dataCollector.get()
         val actualJson = JsonParser.parseString(actualPayload).asJsonObject
@@ -211,6 +216,43 @@ class DataCollectorTest {
         assertEquals(6, insetsJson.get("right").asInt)
         assertEquals(8, insetsJson.get("bottom").asInt)
         assertEquals(5, actualJson.get("localStateVersion").asInt)
+    }
+
+    @Test
+    fun `get puts the given cart that params do not override`() {
+        val cart = JsonParser.parseString("""[{"product":{"ids":{"website":"SKU-1"}},"count":2,"pricePerItem":1500}]""").asJsonArray
+
+        val payload = collectPayload(params = DataCollector.mergedParams(mapOf("cart" to "[]")), cart = cart)
+
+        assertEquals(cart, payload.get("cart"))
+    }
+
+    @Test
+    fun `get has no cart when none is given`() {
+        val payload = collectPayload(params = emptyMap(), cart = null)
+
+        assertFalse(payload.has("cart"))
+    }
+
+    private fun collectPayload(params: Map<String, JsonElement>, cart: JsonArray?): JsonObject {
+        every { permissionManager.getCameraPermissionStatus() } returns PermissionStatus.GRANTED
+        every { permissionManager.getLocationPermissionStatus() } returns PermissionStatus.GRANTED
+        every { permissionManager.getMicrophonePermissionStatus() } returns PermissionStatus.GRANTED
+        every { permissionManager.getNotificationPermissionStatus() } returns PermissionStatus.GRANTED
+        every { permissionManager.getPhotoLibraryPermissionStatus() } returns PermissionStatus.GRANTED
+        val dataCollector = DataCollector(
+            appContext = appContext,
+            sessionStorageManager = sessionStorageManager,
+            permissionManager = permissionManager,
+            configuration = createConfiguration(endpointId = "endpoint-id", versionName = "1.0.0"),
+            params = params,
+            inAppInsets = InAppInsets(),
+            gson = gson,
+            inAppId = "inapp-id",
+            operation = null,
+            cart = cart,
+        )
+        return JsonParser.parseString(dataCollector.get()).asJsonObject
     }
 
     private fun getPermissionStatus(payload: JsonObject, permissionKey: String): String {
