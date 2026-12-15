@@ -131,6 +131,7 @@ internal class WebViewInAppViewHolder(
     private val permissionManager: PermissionManager by mindboxInject { permissionManager }
     private val appContext: Application by mindboxInject { appContext }
     private val webPageRegistry: MindboxWebPageRegistry by mindboxInject { webPageRegistry }
+    private val cartManager by mindboxInject { cartManager }
 
     private val commonBridgeActionsLazy = lazy {
         WebViewCommonBridgeActions(object : WebViewBridgeHost {
@@ -267,6 +268,7 @@ internal class WebViewInAppViewHolder(
             } else {
                 sessionStorageManager.state.inAppTriggerEvent as? InAppEventType.OrdinalEvent
             },
+            cart = cartManager.cart(),
         ).get()
     }
 

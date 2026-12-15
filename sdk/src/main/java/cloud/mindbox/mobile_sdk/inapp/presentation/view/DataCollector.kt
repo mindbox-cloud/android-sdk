@@ -10,6 +10,7 @@ import cloud.mindbox.mobile_sdk.models.InAppEventType
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.utils.Constants
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -28,6 +29,7 @@ internal class DataCollector(
     private val gson: Gson,
     private val inAppId: String,
     private val operation: InAppEventType.OrdinalEvent?,
+    private val cart: JsonArray?,
 ) {
 
     private val providers: MutableMap<String, Provider> by lazy {
@@ -60,13 +62,19 @@ internal class DataCollector(
         val visit = sessionStorageManager.lastTrackVisitData
         putIfPresent(KEY_TRACK_VISIT_SOURCE, visit?.source)
         putIfPresent(KEY_TRACK_VISIT_REQUEST_URL, visit?.requestUrl)
+        putIfPresent(KEY_CART, cart)
     }
 
     private fun MutableMap<String, Provider>.putIfPresent(key: String, value: String?) {
         if (!value.isNullOrBlank()) put(key, Provider.string(value))
     }
 
+    private fun MutableMap<String, Provider>.putIfPresent(key: String, value: JsonElement?) {
+        if (value != null) put(key, Provider { value })
+    }
+
     companion object Companion {
+        private const val KEY_CART = "cart"
         private const val KEY_DEVICE_UUID = "deviceUUID"
         private const val KEY_ENDPOINT_ID = "endpointId"
         private const val KEY_FIRST_INITIALIZATION_TIME = "firstInitializationDateTime"

@@ -279,6 +279,7 @@ internal class MindboxSetupLifecycleManagerTest {
             gson = Gson(),
             inAppId = "in-app-id",
             operation = null,
+            cart = null,
         ).get()
         return JsonParser.parseString(payload).asJsonObject
     }

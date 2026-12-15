@@ -57,6 +57,7 @@ import cloud.mindbox.mobile_sdk.utils.Constants
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatchingSuspending
 import cloud.mindbox.mobile_sdk.inapp.domain.extensions.sendBlockFailureWithContext
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -127,6 +128,7 @@ internal class EmbeddedBlockWebViewHolder(
     private val timeProvider by mindboxInject { timeProvider }
     private val featureToggleManager: FeatureToggleManager by mindboxInject { featureToggleManager }
     private val webPageRegistry: MindboxWebPageRegistry by mindboxInject { webPageRegistry }
+    private val cartManager by mindboxInject { cartManager }
     private val messageValidator: BridgeMessageValidator by lazy { BridgeMessageValidator() }
 
     private val commonBridgeActionsLazy = lazy {
@@ -334,7 +336,7 @@ internal class EmbeddedBlockWebViewHolder(
         var outcome = DataPushOutcome.REFUSED
         pendingAckJob = Mindbox.mindboxScope.launch {
             val configuration: Configuration = DbManager.listenConfigurations().first()
-            val payload = startPayload(configuration)
+            val payload = startPayload(configuration, cart = null)
             val isUpdated = runCatching {
                 coroutineScope {
                     val answer = async {
@@ -472,7 +474,7 @@ internal class EmbeddedBlockWebViewHolder(
     private fun handleReadyAction(configuration: Configuration): String {
         onPageAnswered()
         registerForBroadcasts()
-        return startPayload(configuration)
+        return startPayload(configuration, cart = cartManager.cart())
     }
 
     private fun onPageAnswered() {
@@ -509,7 +511,7 @@ internal class EmbeddedBlockWebViewHolder(
         }
     }
 
-    private fun startPayload(configuration: Configuration): String = DataCollector(
+    private fun startPayload(configuration: Configuration, cart: JsonArray?): String = DataCollector(
         appContext = appContext,
         sessionStorageManager = sessionStorageManager,
         permissionManager = permissionManager,
@@ -519,6 +521,7 @@ internal class EmbeddedBlockWebViewHolder(
         inAppInsets = InAppInsets(),
         inAppId = inAppId,
         operation = null,
+        cart = cart,
     ).get()
 
     @MainThread

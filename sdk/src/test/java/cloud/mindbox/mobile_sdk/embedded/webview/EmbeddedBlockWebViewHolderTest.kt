@@ -329,6 +329,21 @@ class EmbeddedBlockWebViewHolderTest {
     }
 
     @Test
+    fun `ready carries the stored cart and initDataUpdated does not`() {
+        val cart = JsonParser.parseString("""[{"product":{"ids":{"website":"SKU-1"}},"count":1,"priceOfLine":990}]""").asJsonArray
+        every { MindboxDI.appModule.cartManager.cart() } returns cart
+        startAndAwaitPageLoad()
+
+        postFromPage(request(action = "ready", payload = "{}"))
+        await { lastOutgoingMessage()?.get("action")?.asString == "ready" }
+        assertEquals(cart, lastOutgoingPayload()!!.get("cart"))
+
+        holder.updateParams(mapOf("items" to "[]")) {}
+        await { lastOutgoingMessage()?.get("action")?.asString == "initDataUpdated" }
+        assertFalse(lastOutgoingPayload()!!.has("cart"))
+    }
+
+    @Test
     fun `filterShowableInapps returns subset from the interactor`() {
         coEvery { inAppInteractor.filterShowableInAppIds("embedded-id", listOf("inapp-1", "inapp-2")) } returns
             listOf("inapp-1")
