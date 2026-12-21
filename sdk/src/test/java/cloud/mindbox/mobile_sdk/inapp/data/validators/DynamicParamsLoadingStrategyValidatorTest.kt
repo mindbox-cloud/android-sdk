@@ -47,21 +47,46 @@ internal class DynamicParamsLoadingStrategyValidatorTest {
     }
 
     @Test
-    fun `isValid rejects a by url strategy until it is supported`() {
+    fun `isValid accepts a by url strategy with an http or https url and params without checking a ticket section`() {
+        listOf("https://inapp.local/revisions/revision-id.json", "http://inapp.local/revision-id.json", "HTTPS://inapp.local/a").forEach { url ->
+            assertTrue(url, strategyValidator.isValid(byUrl(url = url)))
+        }
+        verify(exactly = 0) { ticketValidator.isValid(any()) }
+    }
+
+    @Test
+    fun `isValid rejects a by url strategy whose url or params cannot be used`() {
+        val cases = mapOf(
+            "url is missing" to byUrl(url = null),
+            "url is blank" to byUrl(url = " "),
+            "url is relative" to byUrl(url = "/revisions/revision-id.json"),
+            "url has no scheme" to byUrl(url = "inapp.local/revisions/revision-id.json"),
+            "url has another scheme" to byUrl(url = "file:///revisions/revision-id.json"),
+            "url has no host" to byUrl(url = "https:///revision-id.json"),
+            "url cannot be parsed" to byUrl(url = "https://inapp.local/revision id.json"),
+            "params are missing" to byUrl(params = null),
+            "params are empty" to byUrl(params = json("{}")),
+            "params have a blank name" to byUrl(params = json("""{"":"html"}""")),
+            "params have a blank path" to byUrl(params = json("""{"html":" "}""")),
+            "params have a path that is not a string" to byUrl(params = json("""{"html":1}""")),
+        )
+
+        cases.forEach { (name, strategy) ->
+            assertFalse(name, strategyValidator.isValid(strategy))
+        }
+    }
+
+    @Test
+    fun `isValid judges a by url strategy by its url whatever operation fields it carries`() {
         assertFalse(strategyValidator.isValid(byOperation().copy(type = DynamicParamsLoadingStrategyDto.BY_URL_TYPE_JSON_NAME)))
-        assertFalse(
+        assertTrue(
             strategyValidator.isValid(
-                DynamicParamsLoadingStrategyDto(
+                byOperation().copy(
                     type = DynamicParamsLoadingStrategyDto.BY_URL_TYPE_JSON_NAME,
-                    ticket = null,
-                    operation = null,
-                    body = null,
-                    successCondition = null,
-                    params = null,
+                    url = "https://inapp.local/revisions/revision-id.json",
                 )
             )
         )
-        verify(exactly = 0) { ticketValidator.isValid(any()) }
     }
 
     @Test
@@ -99,6 +124,20 @@ internal class DynamicParamsLoadingStrategyValidatorTest {
         operation = operation,
         body = body,
         successCondition = successCondition,
+        url = null,
+        params = params,
+    )
+
+    private fun byUrl(
+        url: String? = "https://inapp.local/revisions/revision-id.json",
+        params: JsonObject? = json("""{"html":"html"}"""),
+    ) = DynamicParamsLoadingStrategyDto(
+        type = DynamicParamsLoadingStrategyDto.BY_URL_TYPE_JSON_NAME,
+        ticket = null,
+        operation = null,
+        body = null,
+        successCondition = null,
+        url = url,
         params = params,
     )
 }

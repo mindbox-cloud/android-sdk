@@ -15,5 +15,8 @@ internal sealed class DynamicParamsLoadingStrategy {
         val params: Map<String, String>,
     ) : DynamicParamsLoadingStrategy()
 
-    internal data object ByUrl : DynamicParamsLoadingStrategy()
+    internal data class ByUrl(
+        val url: String,
+        val params: Map<String, String>,
+    ) : DynamicParamsLoadingStrategy()
 }

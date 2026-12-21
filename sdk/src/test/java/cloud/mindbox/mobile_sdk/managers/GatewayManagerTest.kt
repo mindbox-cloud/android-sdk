@@ -25,6 +25,7 @@ import cloud.mindbox.mobile_sdk.models.Event
 import cloud.mindbox.mobile_sdk.models.IntegrationFrameworkHeader
 import cloud.mindbox.mobile_sdk.models.EventType
 import cloud.mindbox.mobile_sdk.models.Milliseconds
+import cloud.mindbox.mobile_sdk.network.DynamicParamsFileRequest
 import cloud.mindbox.mobile_sdk.network.DynamicParamsOperationRequest
 import cloud.mindbox.mobile_sdk.network.MindboxServiceGenerator
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
@@ -105,6 +106,29 @@ class GatewayManagerTest {
         assertEquals(7_000, request.captured.timeoutMs)
 
         answer.cancel()
+
+        assertTrue(request.captured.isCanceled)
+    }
+
+    @Test
+    fun `a dynamic params file is one request to its url with the given limit and cache mode`() = runTest {
+        val request = slot<DynamicParamsFileRequest>()
+        val file = async(UnconfinedTestDispatcher(testScheduler)) {
+            gatewayManager.fetchDynamicParamsFile(
+                url = "https://inapp.local/revisions/revision-id.json",
+                timeout = Milliseconds(3_000L),
+                shouldCache = true,
+            )
+        }
+
+        verify(exactly = 1) { mockMindboxServiceGenerator.addToRequestQueue(capture(request)) }
+        assertEquals(Request.Method.GET, request.captured.method)
+        assertEquals("https://inapp.local/revisions/revision-id.json", request.captured.url)
+        assertEquals(3_000, request.captured.timeoutMs)
+        assertTrue(request.captured.shouldCache())
+        assertTrue(request.captured.headers.isEmpty())
+
+        file.cancel()
 
         assertTrue(request.captured.isCanceled)
     }

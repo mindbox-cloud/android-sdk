@@ -70,6 +70,12 @@ internal fun String.isHttpsUrl(): Boolean = runCatching {
     false
 }
 
+internal fun String.isAbsoluteHttpUrl(): Boolean = runCatching {
+    val uri = URI(this)
+    (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
+        !uri.host.isNullOrBlank()
+}.getOrDefault(false)
+
 internal fun ZonedDateTime.convertToString() = runCatching {
     this.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'"))
 }.getOrElse {

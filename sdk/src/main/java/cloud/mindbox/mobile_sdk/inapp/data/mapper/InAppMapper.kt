@@ -141,7 +141,13 @@ internal class InAppMapper {
                                     )
                                 }
 
-                                DynamicParamsLoadingStrategyDto.BY_URL_TYPE_JSON_NAME -> DynamicParamsLoadingStrategy.ByUrl
+                                DynamicParamsLoadingStrategyDto.BY_URL_TYPE_JSON_NAME -> {
+                                    DynamicParamsLoadingStrategy.ByUrl(
+                                        url = strategyDto.url!!,
+                                        params = strategyDto.params!!.entrySet()
+                                            .associate { (name, path) -> name to path.asString },
+                                    )
+                                }
 
                                 else -> {
                                     error("Unknown dynamic params loading strategy cannot be mapped. Should never happen because of validators")

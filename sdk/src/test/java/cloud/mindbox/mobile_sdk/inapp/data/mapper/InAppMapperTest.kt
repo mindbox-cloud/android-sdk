@@ -3,7 +3,6 @@ package cloud.mindbox.mobile_sdk.inapp.data.mapper
 import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto
 import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto.LayerDto.WebViewLayerDto.DynamicParamsLoadingStrategyDto
 import cloud.mindbox.mobile_sdk.inapp.data.dto.PayloadDto
-import cloud.mindbox.mobile_sdk.inapp.domain.models.DynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppConfig
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
@@ -296,7 +295,8 @@ class InAppMapperTest {
                 InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(500L)),
             """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":false,"timeout":"00:00:03"},$operationFields}""" to
                 InAppStub.getByOperationStrategy(withTicket = false, ticketTimeout = Milliseconds(3_000L)),
-            """{"${'$'}type":"ByUrlLoadingStrategy"}""" to DynamicParamsLoadingStrategy.ByUrl,
+            """{"${'$'}type":"ByUrlLoadingStrategy","url":"https://inapp.local/revisions/revision-id.json","params":{"html":"html"}}""" to
+                InAppStub.getByUrlStrategy(),
             null to null,
         )
         cases.forEach { (strategyJson, expected) ->
@@ -323,6 +323,7 @@ class InAppMapperTest {
                 operation = null,
                 body = null,
                 successCondition = null,
+                url = null,
                 params = null,
             ),
         )

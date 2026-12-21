@@ -16,6 +16,7 @@ import cloud.mindbox.mobile_sdk.models.operation.OperationResponseBaseInternal
 import cloud.mindbox.mobile_sdk.models.operation.request.LogResponseDto
 import cloud.mindbox.mobile_sdk.models.operation.request.SegmentationCheckRequest
 import cloud.mindbox.mobile_sdk.models.operation.response.SegmentationCheckResponse
+import cloud.mindbox.mobile_sdk.network.DynamicParamsFileRequest
 import cloud.mindbox.mobile_sdk.network.DynamicParamsOperationRequest
 import cloud.mindbox.mobile_sdk.network.MindboxServiceGenerator
 import cloud.mindbox.mobile_sdk.network.WebViewContentRequest
@@ -657,6 +658,28 @@ internal class GatewayManager(
                     timeout = timeout,
                     listener = { response -> continuation.resume(response) },
                     errorListener = { error -> continuation.resumeWithException(error) },
+                )
+                continuation.invokeOnCancellation { request.cancel() }
+                mindboxServiceGenerator.addToRequestQueue(request)
+            } catch (e: Exception) {
+                continuation.resumeWithException(e)
+            }
+        }
+    }
+
+    internal suspend fun fetchDynamicParamsFile(
+        url: String,
+        timeout: Milliseconds,
+        shouldCache: Boolean,
+    ): String {
+        return suspendCancellableCoroutine { continuation ->
+            try {
+                val request = DynamicParamsFileRequest(
+                    url = url,
+                    timeout = timeout,
+                    shouldCache = shouldCache,
+                    listener = { response -> if (continuation.isActive) continuation.resume(response) },
+                    errorListener = { error -> if (continuation.isActive) continuation.resumeWithException(error) },
                 )
                 continuation.invokeOnCancellation { request.cancel() }
                 mindboxServiceGenerator.addToRequestQueue(request)
