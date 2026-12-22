@@ -106,7 +106,9 @@ class InAppInteractorImplTest {
             showBudgetManager,
             timeProvider,
             sessionStorageManager,
-            inAppFailureTracker
+            inAppFailureTracker,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
         )
 
         coEvery { mobileConfigRepository.getInAppsSection() } returns emptyList()
@@ -197,7 +199,8 @@ class InAppInteractorImplTest {
             inAppContentFetcher,
             inAppRepository,
             inAppFailureTracker,
-            featureToggleManager
+            featureToggleManager,
+            mockk(relaxed = true),
         )
 
         interactor = InAppInteractorImpl(
@@ -211,7 +214,9 @@ class InAppInteractorImplTest {
             showBudgetManager,
             timeProvider,
             sessionStorageManager,
-            inAppFailureTracker
+            inAppFailureTracker,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
         )
 
         coEvery { mobileConfigRepository.getInAppsSection() } returns inAppsFromConfig

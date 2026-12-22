@@ -1794,6 +1794,8 @@ class EmbeddedBlockWebViewHolderTest {
             timeProvider = clock,
             sessionStorageManager = sessionStorage,
             inAppFailureTracker = mockk(relaxed = true),
+            dynamicParamsLoader = mockk(relaxed = true),
+            featureToggleManager = mockk(relaxed = true),
         )
         val recorded = ConcurrentLinkedQueue<Pair<SessionEpoch, Boolean>>()
         every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } answers {

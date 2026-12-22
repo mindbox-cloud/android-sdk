@@ -36,6 +36,8 @@ internal fun DomainModule(
             timeProvider = timeProvider,
             sessionStorageManager = sessionStorageManager,
             inAppFailureTracker = inAppFailureTracker,
+            dynamicParamsLoader = dynamicParamsLoader,
+            featureToggleManager = featureToggleManager,
         )
     }
     override val callbackInteractor: CallbackInteractor by lazy {
@@ -50,7 +52,8 @@ internal fun DomainModule(
             inAppContentFetcher = inAppContentFetcher,
             inAppRepository = inAppRepository,
             inAppFailureTracker = inAppFailureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = dynamicParamsLoader,
         )
     }
 

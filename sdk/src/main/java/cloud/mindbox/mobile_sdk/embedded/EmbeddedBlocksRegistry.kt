@@ -60,6 +60,9 @@ internal interface EmbeddedBlockHandle {
     fun onConfigUnavailable(answer: EmbeddedPlaceAnswer)
 
     @MainThread
+    fun onDataUnavailable(answer: EmbeddedPlaceAnswer, reason: MindboxEmbeddedBlockFailReason)
+
+    @MainThread
     fun onAppResumedOn(activity: Activity)
 
     @MainThread
@@ -626,6 +629,7 @@ internal class EmbeddedBlocksRegistryImpl(
             is EmbeddedResolveOutcome.Content -> handleContent(place, outcome, answer)
             is EmbeddedResolveOutcome.Empty -> deliverNow(place, null, answer)
             is EmbeddedResolveOutcome.ConfigUnavailable -> handleConfigUnavailable(place, answer)
+            is EmbeddedResolveOutcome.DataUnavailable -> handleDataUnavailable(place, outcome, answer)
         }
     }
 
@@ -689,6 +693,23 @@ internal class EmbeddedBlocksRegistryImpl(
         if (keepsRunningDelay(place, answer, "The SDK has no config to answer for place '$place'")) return
         delayJobsByPlace.remove(place)?.job?.cancel()
         deliverConfigUnavailable(place, answer)
+    }
+
+    private fun handleDataUnavailable(place: PlaceKey, outcome: EmbeddedResolveOutcome.DataUnavailable, answer: EmbeddedPlaceAnswer) {
+        delayJobsByPlace.remove(place)?.job?.cancel()
+        if (!inAppInteractor.releasePlaceShow(place, answer.sessionEpoch)) {
+            dropEndedSessionAnswer(place)
+            return
+        }
+        val reason = if (outcome.isNetworkError) MindboxEmbeddedBlockFailReason.NETWORK_ERROR else MindboxEmbeddedBlockFailReason.INTERNAL_ERROR
+        val handles = liveHandles(place)
+        if (handles.isEmpty()) {
+            mindboxLogW("[EmbeddedBlock] No block is registered for place '$place', dropping the answer")
+            return
+        }
+        handles.forEach { handle ->
+            loggingRunCatching { handle.onDataUnavailable(answer, reason) }
+        }
     }
 
     private fun keepsRunningDelay(place: PlaceKey, answer: EmbeddedPlaceAnswer, what: String): Boolean {

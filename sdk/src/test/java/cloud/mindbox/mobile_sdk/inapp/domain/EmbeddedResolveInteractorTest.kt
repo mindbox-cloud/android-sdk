@@ -66,6 +66,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
+import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppToShow
+import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
+import com.google.gson.JsonElement
+import com.google.gson.JsonPrimitive
 
 @ExperimentalCoroutinesApi
 class EmbeddedResolveInteractorTest {
@@ -99,6 +103,10 @@ class EmbeddedResolveInteractorTest {
     @RelaxedMockK
     private lateinit var inAppFailureTracker: InAppFailureTracker
 
+    private val dynamicParamsLoader: DynamicParamsLoader = mockk()
+
+    private val personalParams: Map<String, JsonElement> = mapOf("html" to JsonPrimitive("<b>Hello, Anna</b>"))
+
     private lateinit var frequencyManager: InAppFrequencyManagerImpl
 
     private lateinit var interactor: InAppInteractorImpl
@@ -125,6 +133,8 @@ class EmbeddedResolveInteractorTest {
             timeProvider = timeProvider,
             sessionStorageManager = sessionStorageManager,
             inAppFailureTracker = inAppFailureTracker,
+            dynamicParamsLoader = dynamicParamsLoader,
+            featureToggleManager = mockk(relaxed = true),
         )
         every { timeProvider.currentTimestamp() } returns now
         every { inAppRepository.getShownInApps() } returns emptyMap()
@@ -155,6 +165,26 @@ class EmbeddedResolveInteractorTest {
         targeting = InAppStub.getTargetingTrueNode(),
         form = Form(variants = listOf(InAppStub.getEmbedded().copy(inAppId = id, placeSystemName = placeName)))
     )
+
+    private fun personalizedEmbeddedInApp(id: String, isPriority: Boolean = false): InApp {
+        val layer = InAppStub.getEmbeddedWebViewLayer().copy(dynamicParamsLoadingStrategy = InAppStub.getByOperationStrategy())
+        return embeddedInApp(id = id, isPriority = isPriority).copy(
+            form = Form(variants = listOf(InAppStub.getEmbedded().copy(inAppId = id, placeSystemName = place, layers = listOf(layer))))
+        )
+    }
+
+    private fun requestedPersonalizedInApp(): InAppToShow {
+        val webView = InAppStub.getWebView()
+        val layer = (webView.layers.single() as Layer.WebViewLayer)
+            .copy(dynamicParamsLoadingStrategy = InAppStub.getByOperationStrategy())
+        val variant = webView.copy(inAppId = "dynamic", layers = listOf(layer))
+        val inApp = InAppStub.getInApp().copy(
+            id = "dynamic",
+            targeting = InAppStub.getTargetingTrueNode(),
+            form = Form(variants = listOf(variant))
+        )
+        return InAppToShow(inApp, variant)
+    }
 
     private fun modalInApp(id: String = "modal-id"): InApp =
         InAppStub.getInApp().copy(id = id, targeting = InAppStub.getTargetingTrueNode())
@@ -621,10 +651,10 @@ class EmbeddedResolveInteractorTest {
     }
 
     @Test
-    fun `an in-app that loads dynamic params is neither shown by id nor offered to a page`() = runTest {
+    fun `an in-app that loads dynamic params is shown by id and offered to a page`() = runTest {
         val webView = InAppStub.getWebView()
         val layer = (webView.layers.single() as Layer.WebViewLayer)
-            .copy(dynamicParamsLoadingStrategy = InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(2_000L)))
+            .copy(dynamicParamsLoadingStrategy = InAppStub.getByOperationStrategy())
         val dynamic = InAppStub.getInApp().copy(
             id = "dynamic",
             targeting = InAppStub.getTargetingTrueNode(),
@@ -632,22 +662,125 @@ class EmbeddedResolveInteractorTest {
         )
         givenConfig(dynamic, modalInApp(id = "plain"))
 
-        assertNull(interactor.getInAppToShowById("dynamic"))
-        assertEquals(listOf("plain"), interactor.filterShowableInAppIds("host-form", listOf("dynamic", "plain")))
+        assertEquals("dynamic", interactor.getInAppToShowById("dynamic")?.inApp?.id)
+        assertEquals(listOf("dynamic", "plain"), interactor.filterShowableInAppIds("host-form", listOf("dynamic", "plain")))
     }
 
     @Test
-    fun `selectInAppForPlace passes over a candidate that loads dynamic params`() = runTest {
-        val layer = InAppStub.getEmbeddedWebViewLayer()
-            .copy(dynamicParamsLoadingStrategy = InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(2_000L)))
-        val dynamic = embeddedInApp(id = "dynamic", isPriority = true).copy(
-            form = Form(variants = listOf(InAppStub.getEmbedded().copy(inAppId = "dynamic", placeSystemName = place, layers = listOf(layer))))
-        )
-        givenConfig(dynamic, embeddedInApp(id = "plain"))
+    fun `selectInAppForPlace hands out the winner with the params its operation answered`() = runTest {
+        givenConfig(personalizedEmbeddedInApp(id = "dynamic", isPriority = true), embeddedInApp(id = "plain"))
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.Loaded(personalParams)
+
+        val content = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)).variantOrNull()
+
+        assertEquals("dynamic", content?.inAppId)
+        assertEquals(personalParams, (content?.layers?.single() as Layer.WebViewLayer).dynamicParams)
+        verify(exactly = 0) { inAppFailureTracker.sendCollectedFailures() }
+    }
+
+    @Test
+    fun `selectInAppForPlace takes the next candidate of the place when the first got no data`() = runTest {
+        givenConfig(personalizedEmbeddedInApp(id = "dynamic", isPriority = true), embeddedInApp(id = "plain"))
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.Failed("statusCode=400", isNetworkError = true)
 
         val content = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)).variantOrNull()
 
         assertEquals("plain", content?.inAppId)
+        verify(exactly = 0) { inAppFailureTracker.collectFailure(any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppFailureTracker.sendCollectedFailures() }
+        verify(exactly = 1) { inAppFailureTracker.clearFailures() }
+    }
+
+    @Test
+    fun `selectInAppForPlace loads the candidates one after another and stops at the first that got data`() = runTest {
+        givenConfig(
+            personalizedEmbeddedInApp(id = "first", isPriority = true),
+            personalizedEmbeddedInApp(id = "second", isPriority = true),
+            personalizedEmbeddedInApp(id = "third"),
+        )
+        coEvery { dynamicParamsLoader.load(any()) } returnsMany listOf(
+            DynamicParamsResult.Failed("statusCode=429", isNetworkError = true),
+            DynamicParamsResult.Loaded(personalParams),
+        )
+
+        val content = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)).variantOrNull()
+
+        assertEquals("second", content?.inAppId)
+        coVerify(exactly = 2) { dynamicParamsLoader.load(any()) }
+    }
+
+    @Test
+    fun `selectInAppForPlace reports the data as unavailable over the network when no candidate got it`() = runTest {
+        givenConfig(personalizedEmbeddedInApp(id = "first", isPriority = true), personalizedEmbeddedInApp(id = "second"))
+        coEvery { dynamicParamsLoader.load(any()) } returnsMany listOf(
+            DynamicParamsResult.Failed("statusCode=500", isNetworkError = true),
+            DynamicParamsResult.Failed("successCondition did not match", isNetworkError = false),
+        )
+
+        val outcome = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place))
+
+        assertEquals(EmbeddedResolveOutcome.DataUnavailable(isNetworkError = true, configVersion = configVersion), outcome)
+        verifyOrder {
+            inAppFailureTracker.collectFailure("first", FailureReason.DYNAMIC_PARAMS_LOADING_FAILED, "statusCode=500", any())
+            inAppFailureTracker.collectFailure("second", FailureReason.DYNAMIC_PARAMS_LOADING_FAILED, "successCondition did not match", any())
+            inAppFailureTracker.sendCollectedFailures()
+        }
+        verify(exactly = 0) { inAppFailureTracker.clearFailures() }
+    }
+
+    @Test
+    fun `selectInAppForPlace reports an internal failure when the answer of the operation did not fit`() = runTest {
+        givenConfig(personalizedEmbeddedInApp(id = "dynamic"))
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.Failed("successCondition did not match", isNetworkError = false)
+
+        val outcome = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place))
+
+        assertEquals(EmbeddedResolveOutcome.DataUnavailable(isNetworkError = false, configVersion = configVersion), outcome)
+    }
+
+    @Test
+    fun `selectInAppForPlace loads no data for a candidate whose targeting did not match`() = runTest {
+        givenConfig(personalizedEmbeddedInApp(id = "dynamic"))
+        coEvery { inAppProcessingManager.matchesTargeting(any(), any()) } returns false
+
+        val outcome = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place))
+
+        assertEquals(EmbeddedResolveOutcome.Empty(configVersion), outcome)
+        coVerify(exactly = 0) { dynamicParamsLoader.load(any()) }
+    }
+
+    @Test
+    fun `withDynamicParams puts the answered params into the layer of a requested in-app`() = runTest {
+        val requested = requestedPersonalizedInApp()
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.Loaded(personalParams)
+
+        val prepared = interactor.withDynamicParams(requested, tags = null)
+
+        assertEquals(personalParams, (prepared?.variant as InAppType.WebView).layers.filterIsInstance<Layer.WebViewLayer>().single().dynamicParams)
+        assertEquals(listOf(prepared.variant), prepared.inApp.form.variants)
+        verify(exactly = 0) { inAppFailureTracker.sendFailure(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `withDynamicParams drops a requested in-app that got no data and sends its failure at once`() = runTest {
+        val requested = requestedPersonalizedInApp()
+        val tags = mapOf("campaign" to "spring")
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.Failed("statusCode=400", isNetworkError = true)
+
+        val prepared = interactor.withDynamicParams(requested, tags)
+
+        assertNull(prepared)
+        verify(exactly = 1) {
+            inAppFailureTracker.sendFailure("dynamic", FailureReason.DYNAMIC_PARAMS_LOADING_FAILED, "statusCode=400", tags)
+        }
+    }
+
+    @Test
+    fun `withDynamicParams leaves an in-app without a strategy as it is and loads nothing`() = runTest {
+        val plain = InAppToShow(modalInApp(id = "plain"), modalInApp(id = "plain").form.variants.first())
+
+        assertEquals(plain, interactor.withDynamicParams(plain, tags = null))
+        coVerify(exactly = 0) { dynamicParamsLoader.load(any()) }
     }
 
     @Test
@@ -1144,6 +1277,30 @@ class EmbeddedResolveInteractorTest {
     }
 
     @Test
+    fun `selectInAppForPlace stops loading the candidates of a session that was reset during a load`() = runTest {
+        givenConfig(
+            personalizedEmbeddedInApp(id = "first", isPriority = true),
+            personalizedEmbeddedInApp(id = "second", isPriority = true),
+            personalizedEmbeddedInApp(id = "third"),
+        )
+        val nextSession = SessionState()
+        var loads = 0
+        coEvery { dynamicParamsLoader.load(any()) } coAnswers {
+            if (loads++ == 0) {
+                every { sessionStorageManager.state } returns nextSession
+                DynamicParamsResult.Failed("statusCode=429", isNetworkError = true)
+            } else {
+                DynamicParamsResult.Loaded(personalParams)
+            }
+        }
+
+        val content = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)).variantOrNull()
+
+        assertEquals("first", content?.inAppId)
+        coVerify(exactly = 2) { dynamicParamsLoader.load(any()) }
+    }
+
+    @Test
     fun `selectInAppForPlace resolves again as a plain place request, leaving the old session's operation behind`() = runTest {
         givenConfig(embeddedInApp(), modalInApp(id = "story-1"))
         val operation = InAppEventType.OrdinalEvent(EventType.SyncOperation("viewProduct"), null)
@@ -1303,6 +1460,8 @@ class EmbeddedResolveInteractorTest {
         timeProvider = timeProvider,
         sessionStorageManager = storage,
         inAppFailureTracker = inAppFailureTracker,
+        dynamicParamsLoader = mockk(relaxed = true),
+        featureToggleManager = mockk(relaxed = true),
     )
 
     private fun <T> onceTheLockIsFree(storage: SessionStorageManager, change: () -> Unit, action: () -> T): T {

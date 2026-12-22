@@ -19,11 +19,17 @@ public class MindboxEmbeddedBlockFailReason private constructor(
 
     public companion object {
 
-        /** No network or no config, no answer within the timeout, or the page did not load. */
+        /**
+         * No network or no config, no answer within the timeout, the page did not load, or the
+         * request for the personal data of the content failed for every in-app of the place.
+         */
         @JvmField
         public val NETWORK_ERROR: MindboxEmbeddedBlockFailReason = MindboxEmbeddedBlockFailReason("networkError")
 
-        /** The page did not report usable content, or the SDK failed inside. */
+        /**
+         * The page did not report usable content, the personal data of the content came back
+         * unusable for every in-app of the place, or the SDK failed inside.
+         */
         @JvmField
         public val INTERNAL_ERROR: MindboxEmbeddedBlockFailReason = MindboxEmbeddedBlockFailReason("internalError")
     }

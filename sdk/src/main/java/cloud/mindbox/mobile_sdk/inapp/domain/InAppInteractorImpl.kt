@@ -24,8 +24,14 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.MobileConfi
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
+import cloud.mindbox.mobile_sdk.gatedTags
+import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
+import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.FeatureToggleManager
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.dynamicParamsStrategy
+import cloud.mindbox.mobile_sdk.inapp.domain.models.withDynamicParams
+import cloud.mindbox.mobile_sdk.inapp.domain.models.withVariant
+import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
 import cloud.mindbox.mobile_sdk.logger.MindboxLog
 import cloud.mindbox.mobile_sdk.millisToTimeSpan
 import cloud.mindbox.mobile_sdk.models.ConfigVersion
@@ -57,6 +63,8 @@ internal class InAppInteractorImpl(
     private val timeProvider: TimeProvider,
     private val sessionStorageManager: SessionStorageManager,
     private val inAppFailureTracker: InAppFailureTracker,
+    private val dynamicParamsLoader: DynamicParamsLoader,
+    private val featureToggleManager: FeatureToggleManager,
 ) : InAppInteractor, MindboxLog {
 
     private val inAppTargetingChannel = Channel<InAppEventType>(Channel.UNLIMITED)
@@ -176,23 +184,39 @@ internal class InAppInteractorImpl(
         }
         logI("Place '$placeSystemName': ${matched.size} of ${candidates.size} candidate(s) matched targeting")
         val inAppsPool = inAppABTestLogic.getInAppsPool(inApps.map { inApp -> inApp.id })
-        val winner = inAppFilteringManager.filterABTestsInApps(matched, inAppsPool)
+        val showable = inAppFilteringManager.filterABTestsInApps(matched, inAppsPool)
             .also { showable -> logInAppsFilteredByABTests(logLabel = "Place '$placeSystemName'", candidates = matched, showable = showable) }
             .let { inAppFrequencyManager.filterInAppsFrequency(it) }
             .sortByPriority()
-            .firstOrNull { candidate -> candidate.isShowableInPlace(placeSystemName) }
+            .filter { candidate -> candidate.isShowableInPlace(placeSystemName) }
+        val choice = chooseWithDynamicParams(placeSystemName, showable) {
+            isRetryAfterSessionReset || sessionStorageManager.state === session
+        }
         if (sessionStorageManager.state !== session && !isRetryAfterSessionReset) {
             return resolveAgainForNewSession(placeSystemName, "while its candidates were checked")
         }
 
+        val winner = choice.winner
         sendPlaceTargetings(placeSystemName, matched, winner)
         if (winner == null) {
-            logI("Place '$placeSystemName': nothing to show")
+            choice.dataFailures.forEach { (candidate, failure) ->
+                inAppFailureTracker.collectFailure(
+                    inAppId = candidate.id,
+                    failureReason = FailureReason.DYNAMIC_PARAMS_LOADING_FAILED,
+                    errorDetails = failure.description,
+                    tags = candidate.gatedTags(featureToggleManager.isEnabled(SEND_INAPP_TAGS_FEATURE)),
+                )
+            }
             inAppFailureTracker.sendCollectedFailures()
-            return EmbeddedResolveOutcome.Empty(configVersion)
+            val (_, failure) = choice.dataFailures.firstOrNull() ?: run {
+                logI("Place '$placeSystemName': nothing to show")
+                return EmbeddedResolveOutcome.Empty(configVersion)
+            }
+            logI("Place '$placeSystemName': no candidate got its data")
+            return EmbeddedResolveOutcome.DataUnavailable(isNetworkError = failure.isNetworkError, configVersion = configVersion)
         }
         inAppFailureTracker.clearFailures()
-        val variant = winner.embeddedVariantFor(placeSystemName) ?: return EmbeddedResolveOutcome.Empty(configVersion)
+        val variant = choice.variant ?: return EmbeddedResolveOutcome.Empty(configVersion)
         val delayTime = winner.delayTime?.takeIf { delay ->
             delay.interval > 0 && waitedOutDelayKey(placeSystemName, winner.id) !in sessionStorageManager.state.embeddedDelaysWaitedOut
         }
@@ -200,6 +224,33 @@ internal class InAppInteractorImpl(
             logI("Place '$placeSystemName': in-app ${winner.id} waits no delay (already waited out this session or zero)")
         }
         return EmbeddedResolveOutcome.Content(variant = variant, delayTime = delayTime, configVersion = configVersion)
+    }
+
+    private class PlaceChoice(
+        val winner: InApp?,
+        val variant: InAppType.Embedded?,
+        val dataFailures: List<Pair<InApp, DynamicParamsResult.Failed>>,
+    )
+
+    private suspend fun chooseWithDynamicParams(
+        place: PlaceKey,
+        showable: List<InApp>,
+        isSessionLive: () -> Boolean,
+    ): PlaceChoice {
+        val dataFailures = mutableListOf<Pair<InApp, DynamicParamsResult.Failed>>()
+        for (candidate in showable) {
+            if (!isSessionLive()) break
+            val variant = candidate.embeddedVariantFor(place) ?: continue
+            val strategy = variant.dynamicParamsStrategy() ?: return PlaceChoice(candidate, variant, dataFailures)
+            when (val result = dynamicParamsLoader.load(strategy)) {
+                is DynamicParamsResult.Loaded -> return PlaceChoice(candidate, variant.withDynamicParams(result.params), dataFailures)
+                is DynamicParamsResult.Failed -> {
+                    logI("Place '$place': in-app ${candidate.id} got no data, trying the next candidate: ${result.description}")
+                    dataFailures.add(candidate to result)
+                }
+            }
+        }
+        return PlaceChoice(winner = null, variant = null, dataFailures = dataFailures)
     }
 
     private suspend fun resolveAgainForNewSession(placeSystemName: PlaceKey, moment: String): EmbeddedResolveOutcome {
@@ -254,14 +305,7 @@ internal class InAppInteractorImpl(
         return layers.any { layer -> layer is Layer.WebViewLayer }
     }
 
-    private fun InApp.isShowableInPlace(place: PlaceKey): Boolean {
-        val variant = embeddedVariantFor(place) ?: return false
-        if (variant.dynamicParamsStrategy() != null) {
-            logI("Place '$place': in-app $id loads dynamic params, which is not supported yet, skipping it")
-            return false
-        }
-        return true
-    }
+    private fun InApp.isShowableInPlace(place: PlaceKey): Boolean = embeddedVariantFor(place) != null
 
     private fun InApp.embeddedVariantFor(place: PlaceKey): InAppType.Embedded? =
         form.variants
@@ -319,11 +363,28 @@ internal class InAppInteractorImpl(
             logE("In-app $inAppId is drawn inside the host layout and is never shown as an overlay")
             return null
         }
-        if (variant.dynamicParamsStrategy() != null) {
-            logI("In-app $inAppId loads dynamic params, which is not supported yet")
-            return null
-        }
         return InAppToShow(inApp, variant)
+    }
+
+    override suspend fun withDynamicParams(inAppToShow: InAppToShow, tags: Map<String, String>?): InAppToShow? {
+        val (inApp, variant) = inAppToShow
+        val strategy = variant.dynamicParamsStrategy() ?: return inAppToShow
+        return when (val result = dynamicParamsLoader.load(strategy)) {
+            is DynamicParamsResult.Loaded -> {
+                val loaded = variant.withDynamicParams(result.params)
+                InAppToShow(inApp.withVariant(variant, loaded), loaded)
+            }
+            is DynamicParamsResult.Failed -> {
+                logI("In-app ${inApp.id} got no data, not showing it: ${result.description}")
+                inAppFailureTracker.sendFailure(
+                    inAppId = inApp.id,
+                    failureReason = FailureReason.DYNAMIC_PARAMS_LOADING_FAILED,
+                    errorDetails = result.description,
+                    tags = tags,
+                )
+                null
+            }
+        }
     }
 
     override suspend fun filterShowableInAppIds(hostInAppId: String, inAppIds: List<String>): List<String>? {
@@ -354,10 +415,6 @@ internal class InAppInteractorImpl(
             val variant = inApp.firstOverlayVariant()
             if (variant == null) {
                 logI("Requested id $id has no overlay variant to draw, cutting it")
-                continue
-            }
-            if (variant.dynamicParamsStrategy() != null) {
-                logI("Requested id $id loads dynamic params, which is not supported yet, cutting it")
                 continue
             }
             matchedById[id] = matchesRequestedTargeting(inApp)

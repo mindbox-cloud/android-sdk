@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.inapp.domain
 
+import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.Mindbox.logI
 import cloud.mindbox.mobile_sdk.gatedTags
 import cloud.mindbox.mobile_sdk.getErrorResponseBodyData
@@ -31,7 +32,8 @@ internal class InAppProcessingManagerImpl(
     private val inAppContentFetcher: InAppContentFetcher,
     private val inAppRepository: InAppRepository,
     private val inAppFailureTracker: InAppFailureTracker,
-    private val featureToggleManager: FeatureToggleManager
+    private val featureToggleManager: FeatureToggleManager,
+    private val dynamicParamsLoader: DynamicParamsLoader,
 ) : InAppProcessingManager {
 
     companion object {
@@ -49,6 +51,15 @@ internal class InAppProcessingManagerImpl(
         inApps: List<InApp>,
         triggerEvent: InAppEventType,
         selectVariant: (InApp) -> InAppType?,
+    ): InApp? = chooseInAppToShow(inApps, triggerEvent, selectVariant, dataFailuresByInAppId = mutableMapOf())
+
+    private class DataFailure(val description: String, val tags: Map<String, String>?)
+
+    private suspend fun chooseInAppToShow(
+        inApps: List<InApp>,
+        triggerEvent: InAppEventType,
+        selectVariant: (InApp) -> InAppType?,
+        dataFailuresByInAppId: MutableMap<String, DataFailure>,
     ): InApp? {
         for (inApp in inApps) {
             val variant = selectVariant(inApp)
@@ -144,7 +155,7 @@ internal class InAppProcessingManagerImpl(
                 }.joinAll()
             }
             mindboxLogD("loading and targeting fetching finished")
-            if (isTargetingErrorOccurred) return chooseInAppToShow(inApps, triggerEvent, selectVariant)
+            if (isTargetingErrorOccurred) return chooseInAppToShow(inApps, triggerEvent, selectVariant, dataFailuresByInAppId)
             trackTargetingErrorIfAny(inApp, data, tags)
             if (isInAppContentFetched == false && targetingCheck) {
                 imageFetchError?.takeIf { it.shouldTrackImageDownloadError() }?.let { error ->
@@ -165,12 +176,47 @@ internal class InAppProcessingManagerImpl(
                 mindboxLogD("Skipping inApp with id = ${inApp.id} due to targeting is false")
             }
             if (targetingCheck) {
+                val prepared = inApp.withLoadedDynamicParams(variant, tags, triggerEvent, dataFailuresByInAppId) ?: continue
                 inAppFailureTracker.clearFailures()
-                return inApp
+                return prepared
             }
+        }
+        dataFailuresByInAppId.forEach { (inAppId, failure) ->
+            inAppFailureTracker.collectFailure(
+                inAppId = inAppId,
+                failureReason = FailureReason.DYNAMIC_PARAMS_LOADING_FAILED,
+                errorDetails = failure.description,
+                tags = failure.tags
+            )
         }
         inAppFailureTracker.sendCollectedFailures()
         return null
+    }
+
+    private suspend fun InApp.withLoadedDynamicParams(
+        variant: InAppType,
+        tags: Map<String, String>?,
+        triggerEvent: InAppEventType,
+        dataFailuresByInAppId: MutableMap<String, DataFailure>,
+    ): InApp? {
+        val strategy = variant.dynamicParamsStrategy() ?: return this
+        if (id in dataFailuresByInAppId) {
+            mindboxLogI("Skipping inApp with id = $id: it got no data earlier in this selection")
+            return null
+        }
+        if (triggerEvent == InAppEventType.AppStartup) releaseClientOperations()
+        return when (val result = dynamicParamsLoader.load(strategy)) {
+            is DynamicParamsResult.Loaded -> withVariant(variant, variant.withDynamicParams(result.params))
+            is DynamicParamsResult.Failed -> {
+                mindboxLogI("Skipping inApp with id = $id: ${result.description}")
+                dataFailuresByInAppId[id] = DataFailure(result.description, tags)
+                null
+            }
+        }
+    }
+
+    private fun releaseClientOperations() {
+        InitializeLock.complete(InitializeLock.State.APP_STARTED)
     }
 
     override suspend fun sendTargetedInApp(inApp: InApp, triggerEvent: InAppEventType) {

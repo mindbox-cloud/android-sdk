@@ -117,7 +117,12 @@ internal class EmbeddedBlockContentController(
             override val selectedInAppId: String? = content?.inAppId
         }
 
-        class ConfigUnavailable(override val answer: EmbeddedPlaceAnswer, override val selectedInAppId: String?) : ParkedAnswer
+        class Unavailable(
+            override val answer: EmbeddedPlaceAnswer,
+            override val selectedInAppId: String?,
+            val failure: EmbeddedBlockState.Failed,
+            val isDataFailure: Boolean,
+        ) : ParkedAnswer
     }
 
     private var parkedAnswer: ParkedAnswer? = null
@@ -440,8 +445,8 @@ internal class EmbeddedBlockContentController(
         }
         return when (parked) {
             is ParkedAnswer.Resolved -> applyAnswer(parked.content, parked.answer, mayHold, isParked = true)
-            is ParkedAnswer.ConfigUnavailable -> {
-                applyConfigUnavailable(parked.answer, mayHold)
+            is ParkedAnswer.Unavailable -> {
+                collapseOrHold(parked.failure, parked.answer, mayHold, parked.isDataFailure)
                 true
             }
         }
@@ -492,29 +497,45 @@ internal class EmbeddedBlockContentController(
 
     override fun onConfigUnavailable(answer: EmbeddedPlaceAnswer) {
         if (!acceptAnswer("The SDK's answer")) return
-        val earlierParked = parkedAnswer
-        parkedAnswer = null
         mindboxLogW("[EmbeddedBlock] The SDK has no config to answer for '$placeSystemName', sending its wait failure")
         sendWaitBudgetExceeded(
             waited = attemptStartTick?.let(::elapsedSince) ?: Milliseconds(0L),
             phase = WaitBudgetPhase.CONFIG_MISSING,
         )
+        applyUnavailable(answer, EmbeddedBlockState.Failed(FailureReason.WAIT_BUDGET_EXCEEDED), isDataFailure = false)
+    }
+
+    override fun onDataUnavailable(answer: EmbeddedPlaceAnswer, reason: MindboxEmbeddedBlockFailReason) {
+        if (!acceptAnswer("The SDK's answer")) return
+        mindboxLogW("[EmbeddedBlock] No candidate of '$placeSystemName' got its data, the block fails with $reason")
+        applyUnavailable(answer, EmbeddedBlockState.Failed(reason), isDataFailure = true)
+    }
+
+    private fun applyUnavailable(answer: EmbeddedPlaceAnswer, failure: EmbeddedBlockState.Failed, isDataFailure: Boolean) {
+        val earlierParked = parkedAnswer
+        parkedAnswer = null
         if (!takesAnswerNow(waitsForReturnCheck = false)) {
             mindboxLogI("[EmbeddedBlock] The failure for '$placeSystemName' arrived while paused, deferring it")
             val selectedInAppId = earlierParked?.takeIf { parked -> parked.answer.sessionEpoch == answer.sessionEpoch }?.selectedInAppId
-            parkedAnswer = ParkedAnswer.ConfigUnavailable(keepingFirstSelectionOfNewSession(answer, earlierParked?.answer), selectedInAppId)
+            parkedAnswer = ParkedAnswer.Unavailable(
+                answer = keepingFirstSelectionOfNewSession(answer, earlierParked?.answer),
+                selectedInAppId = selectedInAppId,
+                failure = failure,
+                isDataFailure = isDataFailure,
+            )
             return
         }
         dropContentWaitingForReturnCheck()
-        applyConfigUnavailable(answer, mayHold = true)
+        collapseOrHold(failure, answer, mayHold = true, isDataFailure = isDataFailure)
     }
 
-    private fun applyConfigUnavailable(answer: EmbeddedPlaceAnswer, mayHold: Boolean) {
-        collapseOrHold(EmbeddedBlockState.Failed(FailureReason.WAIT_BUDGET_EXCEEDED), answer, mayHold)
-    }
-
-    private fun collapseOrHold(state: EmbeddedBlockState, answer: EmbeddedPlaceAnswer, mayHold: Boolean) {
-        if (mayHold && holdsShownContent(answer)) {
+    private fun collapseOrHold(
+        state: EmbeddedBlockState,
+        answer: EmbeddedPlaceAnswer,
+        mayHold: Boolean,
+        isDataFailure: Boolean = false,
+    ) {
+        if (mayHold && holdsShownContent(answer, isDataFailure)) {
             holdCollapse(state)
             return
         }
@@ -522,8 +543,8 @@ internal class EmbeddedBlockContentController(
         report(state)
     }
 
-    private fun holdsShownContent(answer: EmbeddedPlaceAnswer): Boolean =
-        !answer.isByOperation && lastReportedState == EmbeddedBlockState.Ready && !isNewSessionFor(answer)
+    private fun holdsShownContent(answer: EmbeddedPlaceAnswer, isDataFailure: Boolean): Boolean =
+        (isDataFailure || !answer.isByOperation) && lastReportedState == EmbeddedBlockState.Ready && !isNewSessionFor(answer)
 
     private fun holdCollapse(state: EmbeddedBlockState) {
         mindboxLogI(

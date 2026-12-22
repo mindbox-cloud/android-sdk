@@ -115,6 +115,7 @@ internal class InAppSupersedeEndToEndTest {
             coEvery { inAppInteractor.getInAppToShowById(id) } returns InAppToShow(inApp, inApp.form.variants.first())
         }
         coEvery { inAppInteractor.getInAppToShowById("missing") } returns null
+        coEvery { inAppInteractor.withDynamicParams(any(), any()) } answers { firstArg() }
 
         displayer = InAppMessageViewDisplayerImpl(mockk())
         manager = InAppMessageManagerImpl(
@@ -127,7 +128,6 @@ internal class InAppSupersedeEndToEndTest {
             inAppMessageDelayedManager = mockk(),
             timeProvider = SystemTimeProvider(),
             featureToggleManager = mockk { every { isEnabled(any()) } returns false },
-            ticketManager = mockk(),
         )
         manager.registerInAppCallback(host)
         manager.registerCurrentActivity(
