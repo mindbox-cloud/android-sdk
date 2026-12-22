@@ -1,5 +1,12 @@
 package cloud.mindbox.mobile_sdk.authentication
 
+import io.mockk.verify
+import io.mockk.unmockkObject
+import io.mockk.runs
+import io.mockk.mockkObject
+import io.mockk.just
+import io.mockk.every
+import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -168,5 +175,24 @@ class TicketManagerTest {
         manager.setProvider { request -> request.resolve("ticket") }
 
         assertEquals("ticket", manager.requestTicket(timeout))
+    }
+
+    @Test
+    fun `a received ticket is never written to the log`() = runTest {
+        mockkObject(MindboxLoggerImpl)
+        try {
+            every { MindboxLoggerImpl.i(any(), any()) } just runs
+            every { MindboxLoggerImpl.w(any(), any()) } just runs
+            val manager = ticketManager()
+            manager.setProvider { request -> request.resolve("marker-ticket") }
+
+            assertEquals("marker-ticket", manager.requestTicket(timeout))
+
+            verify(exactly = 0) { MindboxLoggerImpl.i(any(), match { message -> "marker-ticket" in message }) }
+            verify(exactly = 0) { MindboxLoggerImpl.e(any(), any<String>()) }
+            verify(exactly = 0) { MindboxLoggerImpl.w(any(), match { message -> "marker-ticket" in message }) }
+        } finally {
+            unmockkObject(MindboxLoggerImpl)
+        }
     }
 }

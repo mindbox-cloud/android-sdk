@@ -54,6 +54,13 @@ internal fun DomainModule(
         )
     }
 
+    override val dynamicParamsLoader: DynamicParamsLoader by lazy {
+        DynamicParamsLoader(
+            ticketManager = ticketManager,
+            gatewayManager = gatewayManager,
+        )
+    }
+
     override val ticketManager: TicketManager by lazy {
         TicketManager(
             resumedActivityState = { LifecycleManager.instance?.hasResumedActivityState },

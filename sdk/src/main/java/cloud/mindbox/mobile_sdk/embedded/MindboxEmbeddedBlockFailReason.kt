@@ -40,5 +40,6 @@ internal fun FailureReason.toEmbeddedBlockFailReason(): MindboxEmbeddedBlockFail
     FailureReason.CUSTOMER_SEGMENT_REQUEST_FAILED,
     FailureReason.PRODUCT_SEGMENT_REQUEST_FAILED,
     FailureReason.WEBVIEW_PRESENTATION_FAILED,
+    FailureReason.DYNAMIC_PARAMS_LOADING_FAILED,
     -> MindboxEmbeddedBlockFailReason.INTERNAL_ERROR
 }

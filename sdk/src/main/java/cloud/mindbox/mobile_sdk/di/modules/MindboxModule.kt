@@ -20,6 +20,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppInterac
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.*
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.*
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.validators.InAppValidator
+import cloud.mindbox.mobile_sdk.inapp.domain.DynamicParamsLoader
 import cloud.mindbox.mobile_sdk.inapp.presentation.*
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.*
 import cloud.mindbox.mobile_sdk.managers.*
@@ -173,6 +174,7 @@ internal interface DomainModule : MindboxModule {
     val userVisitManager: UserVisitManager
     val inAppFrequencyManager: InAppFrequencyManager
     val ticketManager: TicketManager
+    val dynamicParamsLoader: DynamicParamsLoader
 }
 
 internal interface ApiModule : MindboxModule {
