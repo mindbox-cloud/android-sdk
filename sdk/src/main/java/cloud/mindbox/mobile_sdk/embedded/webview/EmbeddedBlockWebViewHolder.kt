@@ -40,6 +40,7 @@ import cloud.mindbox.mobile_sdk.inapp.presentation.view.fromBridgeMessage
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.logBridgeRefusal
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.toBridgeErrorPayload
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.toBridgeJson
+import cloud.mindbox.mobile_sdk.inapp.presentation.view.toLogString
 import cloud.mindbox.mobile_sdk.inapp.presentation.InAppWebViewCachePolicy
 import cloud.mindbox.mobile_sdk.inapp.webview.*
 import cloud.mindbox.mobile_sdk.logger.mindboxLogE
@@ -58,6 +59,7 @@ import cloud.mindbox.mobile_sdk.utils.loggingRunCatchingSuspending
 import cloud.mindbox.mobile_sdk.inapp.domain.extensions.sendBlockFailureWithContext
 import com.google.gson.Gson
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -285,6 +287,7 @@ internal class EmbeddedBlockWebViewHolder(
         params: Map<String, String>,
         sessionEpoch: SessionEpoch,
         selectionTime: Milliseconds,
+        dynamicParams: Map<String, JsonElement>?,
         onResult: (DataPushOutcome) -> Unit,
     ) {
         if (webViewController != null) {
@@ -297,7 +300,7 @@ internal class EmbeddedBlockWebViewHolder(
                 isRenderAwaitedForSession = true
             }
         }
-        updateParams(params, onResult)
+        updateParams(params, dynamicParams, onResult)
     }
 
     private fun isLaterSession(sessionEpoch: SessionEpoch): Boolean =
@@ -326,14 +329,18 @@ internal class EmbeddedBlockWebViewHolder(
         this.isCovered = isCovered
     }
 
-    override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+    override fun updateParams(
+        params: Map<String, String>,
+        dynamicParams: Map<String, JsonElement>?,
+        onResult: (DataPushOutcome) -> Unit,
+    ) {
         pendingAckJob?.cancel()
         val controller = webViewController ?: run {
             pendingAckJob = null
             onResult(DataPushOutcome.REFUSED)
             return
         }
-        layer = layer.copy(params = params)
+        layer = layer.copy(params = params, dynamicParams = dynamicParams)
         didReportShownContent = false
         var outcome = DataPushOutcome.REFUSED
         pendingAckJob = Mindbox.mindboxScope.launch {
@@ -519,7 +526,7 @@ internal class EmbeddedBlockWebViewHolder(
         permissionManager = permissionManager,
         gson = gson,
         configuration = configuration,
-        params = DataCollector.mergedParams(config = layer.params),
+        params = DataCollector.mergedParams(config = layer.params, fromCaller = layer.dynamicParams.orEmpty()),
         inAppInsets = InAppInsets(),
         inAppId = inAppId,
         operation = null,
@@ -768,7 +775,7 @@ internal class EmbeddedBlockWebViewHolder(
         sentAction: String? = null,
         onError: ((String?) -> Unit)? = null,
     ) {
-        mindboxLogI("SDK -> send message $message")
+        mindboxLogI("SDK -> send message ${message.toLogString(hasDynamicParams = layer.dynamicParams != null)}")
         val json: String = gson.toBridgeJson(message, sentAction)
         val escapedJson: String = JSONObject.quote(json)
         controller.evaluateJavaScript(JS_CALL_BRIDGE.format(escapedJson)) { result ->

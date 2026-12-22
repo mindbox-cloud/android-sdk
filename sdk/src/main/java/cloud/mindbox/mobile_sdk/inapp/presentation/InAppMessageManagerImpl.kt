@@ -20,7 +20,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppDismiss
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.ShowReservationOutcome
 import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppNotShown
 import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppShown
-import cloud.mindbox.mobile_sdk.inapp.domain.models.dynamicParamsLoadingStrategy
+import cloud.mindbox.mobile_sdk.inapp.domain.models.dynamicParamsStrategy
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.BridgeErrorCode
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.logger.mindboxLogI
@@ -110,7 +110,7 @@ internal class InAppMessageManagerImpl(
                     return@withContext
                 }
 
-                val strategy = inAppMessage.dynamicParamsLoadingStrategy()
+                val strategy = inAppMessage.dynamicParamsStrategy()
                 if (strategy != null) {
                     requestTicketIfRequired(strategy)
                     mindboxLogI("InApp ${inApp.id} loads dynamic params, which is not supported yet. Skipping.")

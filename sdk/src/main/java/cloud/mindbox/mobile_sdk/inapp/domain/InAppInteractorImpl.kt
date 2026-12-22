@@ -25,7 +25,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
-import cloud.mindbox.mobile_sdk.inapp.domain.models.dynamicParamsLoadingStrategy
+import cloud.mindbox.mobile_sdk.inapp.domain.models.dynamicParamsStrategy
 import cloud.mindbox.mobile_sdk.logger.MindboxLog
 import cloud.mindbox.mobile_sdk.millisToTimeSpan
 import cloud.mindbox.mobile_sdk.models.ConfigVersion
@@ -256,7 +256,7 @@ internal class InAppInteractorImpl(
 
     private fun InApp.isShowableInPlace(place: PlaceKey): Boolean {
         val variant = embeddedVariantFor(place) ?: return false
-        if (variant.dynamicParamsLoadingStrategy() != null) {
+        if (variant.dynamicParamsStrategy() != null) {
             logI("Place '$place': in-app $id loads dynamic params, which is not supported yet, skipping it")
             return false
         }
@@ -319,7 +319,7 @@ internal class InAppInteractorImpl(
             logE("In-app $inAppId is drawn inside the host layout and is never shown as an overlay")
             return null
         }
-        if (variant.dynamicParamsLoadingStrategy() != null) {
+        if (variant.dynamicParamsStrategy() != null) {
             logI("In-app $inAppId loads dynamic params, which is not supported yet")
             return null
         }
@@ -356,7 +356,7 @@ internal class InAppInteractorImpl(
                 logI("Requested id $id has no overlay variant to draw, cutting it")
                 continue
             }
-            if (variant.dynamicParamsLoadingStrategy() != null) {
+            if (variant.dynamicParamsStrategy() != null) {
                 logI("Requested id $id loads dynamic params, which is not supported yet, cutting it")
                 continue
             }

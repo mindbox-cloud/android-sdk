@@ -17,12 +17,3 @@ internal sealed class DynamicParamsLoadingStrategy {
 
     internal data object ByUrl : DynamicParamsLoadingStrategy()
 }
-
-internal fun InAppType.dynamicParamsLoadingStrategy(): DynamicParamsLoadingStrategy? {
-    val layers = when (this) {
-        is InAppType.WebView -> layers
-        is InAppType.Embedded -> layers
-        else -> return null
-    }
-    return layers.filterIsInstance<Layer.WebViewLayer>().firstOrNull()?.dynamicParamsLoadingStrategy
-}

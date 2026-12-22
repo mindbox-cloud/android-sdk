@@ -28,6 +28,7 @@ import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.utils.Constants
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
+import com.google.gson.JsonElement
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -148,6 +149,8 @@ internal class EmbeddedBlockContentController(
 
     private var dueSessionRefresh: EmbeddedPlaceAnswer? = null
 
+    private var dueSessionContent: InAppType.Embedded? = null
+
     private var appliedDescriptor: PageDescriptor? = null
 
     private var appliedContent: InAppType.Embedded? = null
@@ -157,6 +160,7 @@ internal class EmbeddedBlockContentController(
         val baseUrl: String?,
         val contentUrl: String?,
         val params: Map<String, String>,
+        val dynamicParams: Map<String, JsonElement>?,
     ) {
         fun isSamePage(other: PageDescriptor): Boolean =
             inAppId == other.inAppId && baseUrl == other.baseUrl && contentUrl == other.contentUrl
@@ -168,6 +172,7 @@ internal class EmbeddedBlockContentController(
             baseUrl = layer.baseUrl,
             contentUrl = layer.contentUrl,
             params = layer.params,
+            dynamicParams = layer.dynamicParams,
         )
 
     private var updateEpoch = 0
@@ -670,6 +675,7 @@ internal class EmbeddedBlockContentController(
             )
             val due = keepingFirstSelectionOfNewSession(answer, dueSessionRefresh)
             dueSessionRefresh = due
+            dueSessionContent = content
             current.scheduleSessionRefresh(due.sessionEpoch, due.selectionTime)
             return
         }
@@ -698,7 +704,7 @@ internal class EmbeddedBlockContentController(
             mindboxLogI("[EmbeddedBlock] The session that picked the page of '$placeSystemName' again has ended before the page rendered, dropping its refresh")
             return
         }
-        refreshForNewSession(current, answer, appliedContent ?: return)
+        refreshForNewSession(current, answer, dueSessionContent ?: appliedContent ?: return)
     }
 
     private fun pushPageData(
@@ -754,9 +760,9 @@ internal class EmbeddedBlockContentController(
         }
         runCatching {
             if (isNewSession) {
-                current.refreshForSession(layer.params, answer.sessionEpoch, answer.selectionTime, onResult)
+                current.refreshForSession(layer.params, answer.sessionEpoch, answer.selectionTime, layer.dynamicParams, onResult)
             } else {
-                current.updateParams(layer.params, onResult)
+                current.updateParams(layer.params, layer.dynamicParams, onResult)
             }
         }.onFailure { error ->
             mindboxLogW("[EmbeddedBlock] In-place update crashed ($error), recreating the content")

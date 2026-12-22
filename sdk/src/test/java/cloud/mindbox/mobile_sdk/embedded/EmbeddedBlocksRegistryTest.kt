@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import com.google.gson.JsonElement
 import android.app.Activity
 import android.os.Looper
 import android.view.View
@@ -3146,6 +3147,7 @@ class EmbeddedBlocksRegistryTest {
             params: Map<String, String>,
             sessionEpoch: SessionEpoch,
             selectionTime: Milliseconds,
+            dynamicParams: Map<String, JsonElement>?,
             onResult: (DataPushOutcome) -> Unit,
         ) {
             sessionRefreshes.add(sessionEpoch to selectionTime)
@@ -3154,7 +3156,7 @@ class EmbeddedBlocksRegistryTest {
             onStateChange?.invoke(EmbeddedBlockState.Ready)
         }
 
-        override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
+        override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
 
         override fun scheduleSessionRefresh(sessionEpoch: SessionEpoch, selectionTime: Milliseconds) = Unit
 

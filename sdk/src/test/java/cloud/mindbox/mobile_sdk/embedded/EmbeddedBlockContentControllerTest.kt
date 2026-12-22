@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import com.google.gson.JsonElement
 import android.app.Activity
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.PlaceShowReservation
 import cloud.mindbox.mobile_sdk.inapp.data.managers.InAppFailureTrackerImpl
@@ -136,8 +137,9 @@ class EmbeddedBlockContentControllerTest {
             params: Map<String, String>,
             sessionEpoch: SessionEpoch,
             selectionTime: Milliseconds,
+            dynamicParams: Map<String, JsonElement>?,
             onResult: (DataPushOutcome) -> Unit,
-        ) = updateParams(params, onResult)
+        ) = updateParams(params, dynamicParams, onResult)
 
         override fun scheduleSessionRefresh(sessionEpoch: SessionEpoch, selectionTime: Milliseconds) = Unit
 
@@ -157,7 +159,7 @@ class EmbeddedBlockContentControllerTest {
 
         override fun refreshMetricsSnapshot(frequency: cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency, tags: Map<String, String>?) = Unit
 
-        override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
+        override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
     }
 
     private val blocksRegistry = FakeBlocksRegistry()
@@ -232,7 +234,7 @@ class EmbeddedBlockContentControllerTest {
             coverChanges.add(isCovered)
         }
 
-        override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+        override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
             paramUpdates.add(params)
             isDataPushAbandoned = false
             hasRenderedLastData = false
@@ -245,6 +247,7 @@ class EmbeddedBlockContentControllerTest {
             params: Map<String, String>,
             sessionEpoch: SessionEpoch,
             selectionTime: Milliseconds,
+            dynamicParams: Map<String, JsonElement>?,
             onResult: (DataPushOutcome) -> Unit,
         ) {
             sessionRefreshes.add(sessionEpoch)
@@ -882,7 +885,7 @@ class EmbeddedBlockContentControllerTest {
     fun `same winner with new params updates the content in place`() {
         var updatedParams: Map<String, String>? = null
         val updatableProvider = object : ReadyUpdatableProvider() {
-            override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+            override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
                 updatedParams = params
                 onResult(DataPushOutcome.CONFIRMED)
             }
@@ -923,7 +926,7 @@ class EmbeddedBlockContentControllerTest {
         class RecordingUpdatableProvider : ReadyUpdatableProvider() {
             var updatedParams: Map<String, String>? = null
 
-            override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+            override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
                 updatedParams = params
                 onResult(DataPushOutcome.CONFIRMED)
             }
