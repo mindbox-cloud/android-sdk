@@ -37,6 +37,8 @@ internal interface InAppInteractor {
 
     suspend fun getInAppToShowById(inAppId: String): InAppToShow?
 
+    suspend fun withDynamicParams(inAppToShow: InAppToShow, tags: Map<String, String>?): InAppToShow?
+
     fun listenEmbeddedPlaceEvents(): Flow<EmbeddedPlaceEvent>
 
     suspend fun filterShowableInAppIds(hostInAppId: String, inAppIds: List<String>): List<String>?
@@ -100,6 +102,8 @@ internal sealed class EmbeddedResolveOutcome {
     ) : EmbeddedResolveOutcome()
 
     data class Empty(override val configVersion: ConfigVersion) : EmbeddedResolveOutcome()
+
+    data class DataUnavailable(val isNetworkError: Boolean, override val configVersion: ConfigVersion) : EmbeddedResolveOutcome()
 
     data class ConfigUnavailable(override val configVersion: ConfigVersion) : EmbeddedResolveOutcome()
 }

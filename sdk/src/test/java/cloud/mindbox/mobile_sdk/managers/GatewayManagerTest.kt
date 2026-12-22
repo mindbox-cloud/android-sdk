@@ -24,6 +24,8 @@ import cloud.mindbox.mobile_sdk.models.getUserAgent
 import cloud.mindbox.mobile_sdk.models.Event
 import cloud.mindbox.mobile_sdk.models.IntegrationFrameworkHeader
 import cloud.mindbox.mobile_sdk.models.EventType
+import cloud.mindbox.mobile_sdk.models.Milliseconds
+import cloud.mindbox.mobile_sdk.network.DynamicParamsOperationRequest
 import cloud.mindbox.mobile_sdk.network.MindboxServiceGenerator
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.utils.SystemTimeProvider
@@ -79,6 +81,32 @@ class GatewayManagerTest {
     fun onTestEnd() {
         unmockkObject(MindboxPreferences)
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `a dynamic params operation is one sync request to the operations host with the body as given`() = runTest {
+        val request = slot<DynamicParamsOperationRequest>()
+        val answer = async(UnconfinedTestDispatcher(testScheduler)) {
+            gatewayManager.sendDynamicParamsOperation(
+                configuration = mockConfiguration,
+                operation = "Template.Personalize",
+                body = """{"revisionId":"revision-id"}""",
+                timeout = Milliseconds(7_000L),
+            )
+        }
+
+        verify(exactly = 1) { mockMindboxServiceGenerator.addToRequestQueue(capture(request)) }
+        val url = request.captured.url
+        assertTrue(url, url.startsWith("https://api.mindbox.ru/v3/operations/sync?"))
+        assertTrue(url, url.contains("operation=Template.Personalize"))
+        assertTrue(url, url.contains("endpointId=test-endpoint-id"))
+        assertTrue(url, url.contains("deviceUUID=test-device-uuid-123"))
+        assertEquals("""{"revisionId":"revision-id"}""", String(request.captured.body, Charsets.UTF_8))
+        assertEquals(7_000, request.captured.timeoutMs)
+
+        answer.cancel()
+
+        assertTrue(request.captured.isCanceled)
     }
 
     // region tracking host

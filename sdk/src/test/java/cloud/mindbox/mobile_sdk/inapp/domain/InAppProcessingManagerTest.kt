@@ -2,6 +2,7 @@ package cloud.mindbox.mobile_sdk.inapp.domain
 
 import kotlinx.coroutines.flow.flowOf
 import android.content.Context
+import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.di.MindboxDI
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
@@ -26,6 +27,8 @@ import cloud.mindbox.mobile_sdk.utils.TimeProvider
 import com.android.volley.NetworkResponse
 import com.android.volley.VolleyError
 import com.google.gson.Gson
+import com.google.gson.JsonElement
+import com.google.gson.JsonPrimitive
 import io.mockk.*
 import io.mockk.junit4.MockKRule
 import kotlinx.coroutines.CancellationException
@@ -140,6 +143,8 @@ internal class InAppProcessingManagerTest {
         setDIModule(mockkInAppGeoRepository, mockkInAppSegmentationRepository)
     }
 
+    private val dynamicParamsLoader: DynamicParamsLoader = mockk()
+
     private val inAppProcessingManager = InAppProcessingManagerImpl(
         inAppGeoRepository = mockkInAppGeoRepository,
         inAppSegmentationRepository = mockkInAppSegmentationRepository,
@@ -147,8 +152,26 @@ internal class InAppProcessingManagerTest {
         inAppContentFetcher = mockkInAppContentFetcher,
         inAppRepository = mockInAppRepository,
         inAppFailureTracker = inAppFailureTracker,
-        featureToggleManager = featureToggleManager
+        featureToggleManager = featureToggleManager,
+        dynamicParamsLoader = dynamicParamsLoader,
     )
+
+    private val strategy = InAppStub.getByOperationStrategy()
+
+    private val personalParams = mapOf("html" to JsonPrimitive("<p>personal</p>"))
+
+    private fun personalizedInApp(id: String): InApp {
+        val webView = InAppStub.getWebView()
+        val layers = webView.layers.map { layer -> (layer as Layer.WebViewLayer).copy(dynamicParamsLoadingStrategy = strategy) }
+        return InAppStub.getInApp().copy(
+            id = id,
+            targeting = InAppStub.getTargetingTrueNode(),
+            form = Form(variants = listOf(webView.copy(inAppId = id, layers = layers))),
+        )
+    }
+
+    private fun InApp.loadedParams(): Map<String, JsonElement>? =
+        ((form.variants.single() as InAppType.WebView).layers.single() as Layer.WebViewLayer).dynamicParams
 
     private val inAppProcessingManagerTestImpl = InAppProcessingManagerImpl(
         inAppGeoRepository = inAppGeoRepositoryTestImpl,
@@ -157,7 +180,8 @@ internal class InAppProcessingManagerTest {
         inAppContentFetcher = mockkInAppContentFetcher,
         inAppRepository = mockInAppRepository,
         inAppFailureTracker = inAppFailureTracker,
-        featureToggleManager = featureToggleManager
+        featureToggleManager = featureToggleManager,
+        dynamicParamsLoader = dynamicParamsLoader,
     )
 
     private fun setupTestGeoRepositoryForErrorScenario() {
@@ -269,6 +293,106 @@ internal class InAppProcessingManagerTest {
             event
         )
         assertEquals(expectedResult, actualResult)
+    }
+
+    @Test
+    fun `choose inApp to show loads the params of a winner with a strategy into its page layer`() = runTest {
+        coEvery { dynamicParamsLoader.load(strategy) } returns DynamicParamsResult.Loaded(personalParams)
+
+        val actualResult = inAppProcessingManager.chooseInAppToShow(listOf(personalizedInApp("personal")), event)
+
+        assertEquals("personal", actualResult?.id)
+        assertEquals(personalParams, actualResult?.loadedParams())
+        verify(exactly = 1) { inAppFailureTracker.clearFailures() }
+        verify(exactly = 0) { inAppFailureTracker.sendCollectedFailures() }
+    }
+
+    @Test
+    fun `client operations are released before the data of a startup in-app is loaded`() = runTest {
+        mockkObject(InitializeLock)
+        try {
+            every { InitializeLock.complete(any()) } just runs
+            coEvery { dynamicParamsLoader.load(strategy) } returns DynamicParamsResult.Loaded(personalParams)
+
+            val actualResult = inAppProcessingManager.chooseInAppToShow(listOf(personalizedInApp("personal")), InAppEventType.AppStartup)
+
+            assertEquals("personal", actualResult?.id)
+            coVerifyOrder {
+                InitializeLock.complete(InitializeLock.State.APP_STARTED)
+                dynamicParamsLoader.load(strategy)
+            }
+        } finally {
+            unmockkObject(InitializeLock)
+        }
+    }
+
+    @Test
+    fun `the data load of an in-app shown by an operation does not release client operations`() = runTest {
+        mockkObject(InitializeLock)
+        try {
+            every { InitializeLock.complete(any()) } just runs
+            coEvery { dynamicParamsLoader.load(strategy) } returns DynamicParamsResult.Loaded(personalParams)
+
+            inAppProcessingManager.chooseInAppToShow(listOf(personalizedInApp("personal")), event)
+
+            coVerify(exactly = 1) { dynamicParamsLoader.load(strategy) }
+            verify(exactly = 0) { InitializeLock.complete(any()) }
+        } finally {
+            unmockkObject(InitializeLock)
+        }
+    }
+
+    @Test
+    fun `choose inApp to show takes the next candidate when the params of the first fail and keeps its failure to itself`() = runTest {
+        val failure = DynamicParamsResult.Failed("Operation Template.Personalize answered with status ValidationError", isNetworkError = false)
+        coEvery { dynamicParamsLoader.load(strategy) } returnsMany listOf(failure, DynamicParamsResult.Loaded(personalParams))
+
+        val actualResult = inAppProcessingManager.chooseInAppToShow(listOf(personalizedInApp("first"), personalizedInApp("second")), event)
+
+        assertEquals("second", actualResult?.id)
+        assertEquals(personalParams, actualResult?.loadedParams())
+        verify(exactly = 0) { inAppFailureTracker.collectFailure(any(), any(), any(), any()) }
+        verify(exactly = 1) { inAppFailureTracker.clearFailures() }
+        verify(exactly = 0) { inAppFailureTracker.sendCollectedFailures() }
+    }
+
+    @Test
+    fun `choose inApp to show sends the collected failures when no candidate got its params`() = runTest {
+        coEvery { dynamicParamsLoader.load(strategy) } returns DynamicParamsResult.Failed("timeout", isNetworkError = true)
+
+        val actualResult = inAppProcessingManager.chooseInAppToShow(listOf(personalizedInApp("first"), personalizedInApp("second")), event)
+
+        assertNull(actualResult)
+        verifyOrder {
+            inAppFailureTracker.collectFailure("first", FailureReason.DYNAMIC_PARAMS_LOADING_FAILED, "timeout", any())
+            inAppFailureTracker.collectFailure("second", FailureReason.DYNAMIC_PARAMS_LOADING_FAILED, "timeout", any())
+            inAppFailureTracker.sendCollectedFailures()
+        }
+    }
+
+    @Test
+    fun `choose inApp to show asks the operation of a failed candidate once when a targeting error restarts the selection`() = runTest {
+        setDIModule(inAppGeoRepositoryTestImpl, mockkInAppSegmentationRepository)
+        setupTestGeoRepositoryForErrorScenario()
+        coEvery { dynamicParamsLoader.load(strategy) } returns DynamicParamsResult.Failed("timeout", isNetworkError = true)
+        val geoTargeted = InAppStub.getInApp().copy(id = "geo", targeting = InAppStub.getTargetingCountryNode())
+
+        val actualResult = inAppProcessingManagerTestImpl.chooseInAppToShow(listOf(personalizedInApp("first"), geoTargeted), event)
+
+        assertNull(actualResult)
+        assertEquals(GeoFetchStatus.GEO_FETCH_ERROR, sessionStorageManager.state.geoFetchStatus)
+        coVerify(exactly = 1) { dynamicParamsLoader.load(strategy) }
+        verify(exactly = 1) { inAppFailureTracker.collectFailure("first", FailureReason.DYNAMIC_PARAMS_LOADING_FAILED, "timeout", any()) }
+    }
+
+    @Test
+    fun `choose inApp to show loads no params for a candidate whose targeting fails`() = runTest {
+        val notTargeted = personalizedInApp("not-targeted").copy(targeting = InAppStub.getTargetingRegionNode().copy(type = "", kind = Kind.POSITIVE, ids = listOf("otherRegionId")))
+
+        val actualResult = inAppProcessingManager.chooseInAppToShow(listOf(notTargeted), event)
+
+        assertNull(actualResult)
+        coVerify(exactly = 0) { dynamicParamsLoader.load(any()) }
     }
 
     @Test
@@ -582,7 +706,8 @@ internal class InAppProcessingManagerTest {
             inAppContentFetcher = mockkInAppContentFetcher,
             inAppRepository = mockInAppRepository,
             inAppFailureTracker = failureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = mockk(relaxed = true),
         )
         val testInAppList = listOf(
             InAppStub.getInApp().copy(
@@ -665,7 +790,8 @@ internal class InAppProcessingManagerTest {
             inAppContentFetcher = mockkInAppContentFetcher,
             inAppRepository = mockInAppRepository,
             inAppFailureTracker = failureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = mockk(relaxed = true),
         )
 
         val result = processingManager.chooseInAppToShow(testInAppList, event)
@@ -711,7 +837,8 @@ internal class InAppProcessingManagerTest {
             inAppContentFetcher = mockkInAppContentFetcher,
             inAppRepository = mockInAppRepository,
             inAppFailureTracker = failureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = mockk(relaxed = true),
         )
         val testInAppList = listOf(
             InAppStub.getInApp().copy(
@@ -778,7 +905,8 @@ internal class InAppProcessingManagerTest {
             inAppContentFetcher = mockkInAppContentFetcher,
             inAppRepository = mockInAppRepository,
             inAppFailureTracker = failureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = mockk(relaxed = true),
         )
         val testInAppList = listOf(
             InAppStub.getInApp().copy(
@@ -845,7 +973,8 @@ internal class InAppProcessingManagerTest {
             inAppContentFetcher = mockkInAppContentFetcher,
             inAppRepository = mockInAppRepository,
             inAppFailureTracker = failureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = mockk(relaxed = true),
         )
         val testInAppList = listOf(
             InAppStub.getInApp().copy(
@@ -909,7 +1038,8 @@ internal class InAppProcessingManagerTest {
             inAppContentFetcher = mockkInAppContentFetcher,
             inAppRepository = mockInAppRepository,
             inAppFailureTracker = failureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = mockk(relaxed = true),
         )
         val testInAppList = listOf(
             InAppStub.getInApp().copy(
@@ -970,7 +1100,8 @@ internal class InAppProcessingManagerTest {
             inAppContentFetcher = mockkInAppContentFetcher,
             inAppRepository = mockInAppRepository,
             inAppFailureTracker = failureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = mockk(relaxed = true),
         )
         val testInAppList = listOf(
             InAppStub.getInApp().copy(
@@ -1048,7 +1179,8 @@ internal class InAppProcessingManagerTest {
             inAppContentFetcher = mockkInAppContentFetcher,
             inAppRepository = mockInAppRepository,
             inAppFailureTracker = failureTracker,
-            featureToggleManager = featureToggleManager
+            featureToggleManager = featureToggleManager,
+            dynamicParamsLoader = mockk(relaxed = true),
         )
         val testInAppList = listOf(
             InAppStub.getInApp().copy(

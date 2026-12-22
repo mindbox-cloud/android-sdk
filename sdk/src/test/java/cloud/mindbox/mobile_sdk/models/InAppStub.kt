@@ -5,10 +5,27 @@ import cloud.mindbox.mobile_sdk.inapp.data.dto.ElementDto
 import cloud.mindbox.mobile_sdk.inapp.data.dto.PayloadDto
 import cloud.mindbox.mobile_sdk.inapp.domain.models.*
 import cloud.mindbox.mobile_sdk.models.operation.response.*
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 
 internal class InAppStub {
 
     companion object {
+        fun getByOperationStrategy(
+            withTicket: Boolean = true,
+            ticketTimeout: Milliseconds = Milliseconds(2_000L),
+        ): DynamicParamsLoadingStrategy.ByOperation = DynamicParamsLoadingStrategy.ByOperation(
+            withTicket = withTicket,
+            ticketTimeout = ticketTimeout,
+            operation = "Template.Personalize",
+            body = JsonObject().apply {
+                addProperty("revisionId", "revision-id")
+                addProperty("type", "inapps")
+            },
+            successCondition = mapOf("personalizerResult.status" to JsonPrimitive("Rendered")),
+            params = mapOf("html" to "personalizerResult.html"),
+        )
+
         fun getInApp(): InApp = InApp(
             id = "",
             minVersion = null,

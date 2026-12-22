@@ -109,6 +109,10 @@ internal class WebViewLayerValidatorTest {
         val strategy = DynamicParamsLoadingStrategyDto(
             type = DynamicParamsLoadingStrategyDto.BY_OPERATION_TYPE_JSON_NAME,
             ticket = null,
+            operation = null,
+            body = null,
+            successCondition = null,
+            params = null,
         )
         val layer = validLayer.copy(dynamicParamsLoadingStrategy = strategy)
 

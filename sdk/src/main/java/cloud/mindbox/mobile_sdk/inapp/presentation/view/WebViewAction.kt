@@ -172,6 +172,14 @@ public sealed class BridgeMessage {
     }
 }
 
+internal fun BridgeMessage.toLogString(hasDynamicParams: Boolean): String {
+    val carriesDynamicParams = hasDynamicParams &&
+        ((this is BridgeMessage.Response && action == WebViewAction.READY) ||
+            (this is BridgeMessage.Request && action == WebViewAction.INIT_DATA_UPDATED))
+    if (!carriesDynamicParams) return toString()
+    return "${javaClass.simpleName}(action=$action, id=$id, payload=<hidden: dynamic params>)"
+}
+
 internal data class ReceivedBridgeMessage(
     val message: BridgeMessage,
     val sentAction: String?,

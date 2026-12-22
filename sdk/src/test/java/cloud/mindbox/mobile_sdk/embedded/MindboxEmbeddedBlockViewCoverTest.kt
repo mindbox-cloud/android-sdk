@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import com.google.gson.JsonElement
 import android.animation.Animator
 import android.animation.ValueAnimator
 import android.app.Activity
@@ -55,7 +56,7 @@ class MindboxEmbeddedBlockViewCoverTest {
 
         override fun setCovered(isCovered: Boolean) = Unit
 
-        override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+        override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
             hasRenderedLastData = false
             pushResult = onResult
         }
@@ -64,6 +65,7 @@ class MindboxEmbeddedBlockViewCoverTest {
             params: Map<String, String>,
             sessionEpoch: SessionEpoch,
             selectionTime: Milliseconds,
+            dynamicParams: Map<String, JsonElement>?,
             onResult: (DataPushOutcome) -> Unit,
         ) {
             hasRenderedLastData = false

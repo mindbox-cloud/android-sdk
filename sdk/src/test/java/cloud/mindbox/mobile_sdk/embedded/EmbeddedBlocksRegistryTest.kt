@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import com.google.gson.JsonElement
 import android.app.Activity
 import android.os.Looper
 import android.view.View
@@ -73,6 +74,7 @@ class EmbeddedBlocksRegistryTest {
         val answers = mutableListOf<EmbeddedPlaceAnswer>()
         var pendingCount = 0
         var unavailableCount = 0
+        val dataUnavailableReasons = mutableListOf<MindboxEmbeddedBlockFailReason>()
 
         override fun onContentResolved(content: InAppType.Embedded?, answer: EmbeddedPlaceAnswer) {
             received.add(content)
@@ -86,6 +88,11 @@ class EmbeddedBlocksRegistryTest {
 
         override fun onConfigUnavailable(answer: EmbeddedPlaceAnswer) {
             unavailableCount++
+            answers.add(answer)
+        }
+
+        override fun onDataUnavailable(answer: EmbeddedPlaceAnswer, reason: MindboxEmbeddedBlockFailReason) {
+            dataUnavailableReasons.add(reason)
             answers.add(answer)
         }
 
@@ -754,6 +761,8 @@ class EmbeddedBlocksRegistryTest {
 
         override fun onConfigUnavailable(answer: EmbeddedPlaceAnswer) {}
 
+        override fun onDataUnavailable(answer: EmbeddedPlaceAnswer, reason: MindboxEmbeddedBlockFailReason) {}
+
         override fun onAppResumedOn(activity: Activity) = Unit
 
         override fun onReturnChecked() = Unit
@@ -880,6 +889,62 @@ class EmbeddedBlocksRegistryTest {
         assertTrue(handle.received.isEmpty())
         verify(exactly = 0) { interactor.reservePlaceShow(any(), any(), any()) }
         verify { interactor.releasePlaceShow(place, any()) }
+    }
+
+    @Test
+    fun `a place where no candidate got its data fails the blocks with a network error and gives the hold back`() {
+        coEvery { interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)) } returns
+            EmbeddedResolveOutcome.DataUnavailable(isNetworkError = true, configVersion = olderConfig)
+        val handle = RecordingHandle()
+        val controller = controller()
+        controller.register(place, handle)
+        idleMain()
+
+        controller.onBlockAppeared(place)
+        idleMain()
+
+        assertEquals(listOf(MindboxEmbeddedBlockFailReason.NETWORK_ERROR), handle.dataUnavailableReasons)
+        assertTrue(handle.received.isEmpty())
+        assertEquals(0, handle.unavailableCount)
+        verify(exactly = 0) { interactor.reservePlaceShow(any(), any(), any()) }
+        verify { interactor.releasePlaceShow(place, any()) }
+    }
+
+    @Test
+    fun `a place whose data did not fit fails the blocks with an internal error`() {
+        coEvery { interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)) } returns
+            EmbeddedResolveOutcome.DataUnavailable(isNetworkError = false, configVersion = olderConfig)
+        val handle = RecordingHandle()
+        val controller = controller()
+        controller.register(place, handle)
+        idleMain()
+
+        controller.onBlockAppeared(place)
+        idleMain()
+
+        assertEquals(listOf(MindboxEmbeddedBlockFailReason.INTERNAL_ERROR), handle.dataUnavailableReasons)
+    }
+
+    @Test
+    fun `a place that lost its data while a winner waited out its delay drops the timer and fails the blocks`() {
+        coEvery { interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)) } returns
+            winner(delay = Milliseconds(5_000L)) andThen
+            EmbeddedResolveOutcome.DataUnavailable(isNetworkError = true, configVersion = olderConfig)
+        val handle = RecordingHandle()
+        val controller = controller()
+        controller.register(place, handle)
+        idleMain()
+
+        controller.onBlockAppeared(place)
+        idleMain()
+        controller.onBlockAppeared(place)
+        idleMain()
+        scope.testScheduler.advanceTimeBy(5_001L)
+        scope.testScheduler.runCurrent()
+        idleMain()
+
+        assertEquals(listOf(MindboxEmbeddedBlockFailReason.NETWORK_ERROR), handle.dataUnavailableReasons)
+        assertTrue(handle.received.isEmpty())
     }
 
     @Test
@@ -3146,6 +3211,7 @@ class EmbeddedBlocksRegistryTest {
             params: Map<String, String>,
             sessionEpoch: SessionEpoch,
             selectionTime: Milliseconds,
+            dynamicParams: Map<String, JsonElement>?,
             onResult: (DataPushOutcome) -> Unit,
         ) {
             sessionRefreshes.add(sessionEpoch to selectionTime)
@@ -3154,7 +3220,7 @@ class EmbeddedBlocksRegistryTest {
             onStateChange?.invoke(EmbeddedBlockState.Ready)
         }
 
-        override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
+        override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
 
         override fun scheduleSessionRefresh(sessionEpoch: SessionEpoch, selectionTime: Milliseconds) = Unit
 

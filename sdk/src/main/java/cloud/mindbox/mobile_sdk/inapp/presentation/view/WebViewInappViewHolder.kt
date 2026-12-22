@@ -20,6 +20,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.PermissionManager
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppTypeWrapper
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
+import cloud.mindbox.mobile_sdk.inapp.domain.models.dynamicParamsStrategy
 import cloud.mindbox.mobile_sdk.inapp.presentation.InAppCallback
 import cloud.mindbox.mobile_sdk.inapp.presentation.InAppWebViewCachePolicy
 import cloud.mindbox.mobile_sdk.inapp.presentation.InAppWebViewPrewarmManager
@@ -40,6 +41,7 @@ import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
 import cloud.mindbox.mobile_sdk.utils.MindboxUtils.Stopwatch
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatchingSuspending
 import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -111,6 +113,8 @@ internal class WebViewInAppViewHolder(
     private var pendingReadyCheckFailure: String? = null
     private var lastLoadedContent: WebViewHtmlContent? = null
     private var initTimeout: Runnable? = null
+
+    private val hasDynamicParams: Boolean = wrapper.inAppType.dynamicParamsStrategy() != null
 
     private val noCacheRetryPolicy: WebViewNoCacheRetryPolicy = WebViewNoCacheRetryPolicy {
         webViewCachePolicy.isCacheEnabled
@@ -217,7 +221,7 @@ internal class WebViewInAppViewHolder(
         sentAction: String? = null,
         onError: ((String?) -> Unit)? = null
     ) {
-        mindboxLogI("SDK -> send message $message")
+        mindboxLogI("SDK -> send message ${message.toLogString(hasDynamicParams)}")
         val json: String = gson.toBridgeJson(message, sentAction)
         val escapedJson: String = JSONObject.quote(json)
         controller.evaluateJavaScript(JS_CALL_BRIDGE.format(escapedJson)) { result ->
@@ -241,6 +245,7 @@ internal class WebViewInAppViewHolder(
                     insets = inAppLayout.webViewInsets,
                     params = layer.params,
                     inAppId = wrapper.inAppType.inAppId,
+                    dynamicParams = layer.dynamicParams.orEmpty(),
                 )
             }
             register(WebViewAction.INIT) {
@@ -254,6 +259,7 @@ internal class WebViewInAppViewHolder(
         insets: InAppInsets,
         params: Map<String, String>,
         inAppId: String,
+        dynamicParams: Map<String, JsonElement>,
     ): String {
         registerForBroadcasts()
         return DataCollector(
@@ -262,7 +268,7 @@ internal class WebViewInAppViewHolder(
             permissionManager = permissionManager,
             gson = gson,
             configuration = configuration,
-            params = DataCollector.mergedParams(config = params, fromCaller = wrapper.extraParams),
+            params = DataCollector.mergedParams(config = params, fromCaller = wrapper.extraParams + dynamicParams),
             inAppInsets = insets,
             inAppId = inAppId,
             operation = if (wrapper.isRequestedShow) {

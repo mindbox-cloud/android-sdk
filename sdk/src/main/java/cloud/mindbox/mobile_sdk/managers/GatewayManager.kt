@@ -16,6 +16,7 @@ import cloud.mindbox.mobile_sdk.models.operation.OperationResponseBaseInternal
 import cloud.mindbox.mobile_sdk.models.operation.request.LogResponseDto
 import cloud.mindbox.mobile_sdk.models.operation.request.SegmentationCheckRequest
 import cloud.mindbox.mobile_sdk.models.operation.response.SegmentationCheckResponse
+import cloud.mindbox.mobile_sdk.network.DynamicParamsOperationRequest
 import cloud.mindbox.mobile_sdk.network.MindboxServiceGenerator
 import cloud.mindbox.mobile_sdk.network.WebViewContentRequest
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
@@ -631,6 +632,35 @@ internal class GatewayManager(
                 mindboxServiceGenerator.addToRequestQueue(request)
             } catch (e: Exception) {
                 mindboxLogE("Failed to fetch WebView content", e)
+                continuation.resumeWithException(e)
+            }
+        }
+    }
+
+    internal suspend fun sendDynamicParamsOperation(
+        configuration: Configuration,
+        operation: String,
+        body: String,
+        timeout: Milliseconds,
+    ): String {
+        return suspendCancellableCoroutine { continuation ->
+            try {
+                val request = DynamicParamsOperationRequest(
+                    url = buildEventUrl(
+                        configuration = configuration,
+                        deviceUuid = MindboxPreferences.deviceUuid,
+                        shouldCountOffset = false,
+                        event = Event(eventType = EventType.SyncOperation(operation)),
+                    ),
+                    body = body,
+                    configuration = configuration,
+                    timeout = timeout,
+                    listener = { response -> continuation.resume(response) },
+                    errorListener = { error -> continuation.resumeWithException(error) },
+                )
+                continuation.invokeOnCancellation { request.cancel() }
+                mindboxServiceGenerator.addToRequestQueue(request)
+            } catch (e: Exception) {
                 continuation.resumeWithException(e)
             }
         }

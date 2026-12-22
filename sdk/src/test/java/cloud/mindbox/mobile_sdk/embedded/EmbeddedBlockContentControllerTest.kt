@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import com.google.gson.JsonElement
 import android.app.Activity
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.PlaceShowReservation
 import cloud.mindbox.mobile_sdk.inapp.data.managers.InAppFailureTrackerImpl
@@ -136,8 +137,9 @@ class EmbeddedBlockContentControllerTest {
             params: Map<String, String>,
             sessionEpoch: SessionEpoch,
             selectionTime: Milliseconds,
+            dynamicParams: Map<String, JsonElement>?,
             onResult: (DataPushOutcome) -> Unit,
-        ) = updateParams(params, onResult)
+        ) = updateParams(params, dynamicParams, onResult)
 
         override fun scheduleSessionRefresh(sessionEpoch: SessionEpoch, selectionTime: Milliseconds) = Unit
 
@@ -157,7 +159,7 @@ class EmbeddedBlockContentControllerTest {
 
         override fun refreshMetricsSnapshot(frequency: cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency, tags: Map<String, String>?) = Unit
 
-        override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
+        override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
     }
 
     private val blocksRegistry = FakeBlocksRegistry()
@@ -232,7 +234,7 @@ class EmbeddedBlockContentControllerTest {
             coverChanges.add(isCovered)
         }
 
-        override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+        override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
             paramUpdates.add(params)
             isDataPushAbandoned = false
             hasRenderedLastData = false
@@ -245,6 +247,7 @@ class EmbeddedBlockContentControllerTest {
             params: Map<String, String>,
             sessionEpoch: SessionEpoch,
             selectionTime: Milliseconds,
+            dynamicParams: Map<String, JsonElement>?,
             onResult: (DataPushOutcome) -> Unit,
         ) {
             sessionRefreshes.add(sessionEpoch)
@@ -882,7 +885,7 @@ class EmbeddedBlockContentControllerTest {
     fun `same winner with new params updates the content in place`() {
         var updatedParams: Map<String, String>? = null
         val updatableProvider = object : ReadyUpdatableProvider() {
-            override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+            override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
                 updatedParams = params
                 onResult(DataPushOutcome.CONFIRMED)
             }
@@ -923,7 +926,7 @@ class EmbeddedBlockContentControllerTest {
         class RecordingUpdatableProvider : ReadyUpdatableProvider() {
             var updatedParams: Map<String, String>? = null
 
-            override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+            override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
                 updatedParams = params
                 onResult(DataPushOutcome.CONFIRMED)
             }
@@ -1093,6 +1096,84 @@ class EmbeddedBlockContentControllerTest {
 
         idleFor(Duration.ofMillis(30_001L))
         verify(exactly = 1) { tracker.sendPlaceWaitBudgetExceeded(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a place where no candidate got its data fails the block with the reason of the failure and sends no wait failure`() {
+        val tracker = mockk<InAppFailureTracker>(relaxed = true)
+        val controller = controller(tracker = tracker) { _, _ -> FakeProvider() }
+        controller.start()
+
+        blocksRegistry.lastHandle?.onDataUnavailable(placeAnswer(), MindboxEmbeddedBlockFailReason.NETWORK_ERROR)
+
+        assertEquals(networkError, states.last())
+        assertEquals(0, createdProviders.size)
+        verify(exactly = 0) { tracker.sendPlaceWaitBudgetExceeded(any(), any(), any()) }
+
+        idleFor(Duration.ofMillis(30_001L))
+        assertEquals(networkError, states.last())
+        verify(exactly = 0) { tracker.sendPlaceWaitBudgetExceeded(any(), any(), any()) }
+    }
+
+    @Test
+    fun `data that did not fit fails the block with an internal error`() {
+        val controller = controller { _, _ -> FakeProvider() }
+        controller.start()
+
+        blocksRegistry.lastHandle?.onDataUnavailable(placeAnswer(), MindboxEmbeddedBlockFailReason.INTERNAL_ERROR)
+
+        assertEquals(internalError, states.last())
+    }
+
+    @Test
+    fun `a data failure that arrives while the block is paused is reported on its return`() {
+        val controller = controller { _, _ -> FakeProvider() }
+        controller.start()
+        controller.pause()
+        val reportedBeforeAnswer = states.size
+
+        blocksRegistry.lastHandle?.onDataUnavailable(placeAnswer(), MindboxEmbeddedBlockFailReason.NETWORK_ERROR)
+        assertEquals(reportedBeforeAnswer, states.size)
+
+        controller.start()
+
+        assertEquals(networkError, states.last())
+    }
+
+    @Test
+    fun `a data failure keeps the content a block is showing until the block leaves the screen`() {
+        val controller = controller()
+        controller.start()
+        blocksRegistry.pushContent("main-screen-top", content)
+        assertEquals(EmbeddedBlockState.Ready, states.last())
+
+        blocksRegistry.lastHandle?.onDataUnavailable(placeAnswer(), MindboxEmbeddedBlockFailReason.NETWORK_ERROR)
+
+        assertEquals(EmbeddedBlockState.Ready, states.last())
+        assertEquals(0, createdProviders.single().releaseCount)
+
+        controller.pause()
+
+        assertEquals(networkError, states.last())
+        assertEquals(1, createdProviders.single().releaseCount)
+    }
+
+    @Test
+    fun `a data failure after an operation keeps the content a block is showing until the block leaves the screen`() {
+        val controller = controller()
+        controller.start()
+        blocksRegistry.pushContent("main-screen-top", content)
+        assertEquals(EmbeddedBlockState.Ready, states.last())
+
+        blocksRegistry.lastHandle?.onDataUnavailable(placeAnswer(isByOperation = true), MindboxEmbeddedBlockFailReason.INTERNAL_ERROR)
+
+        assertEquals(EmbeddedBlockState.Ready, states.last())
+        assertEquals(0, createdProviders.single().releaseCount)
+
+        controller.pause()
+
+        assertEquals(internalError, states.last())
+        assertEquals(1, createdProviders.single().releaseCount)
     }
 
     @Test
@@ -1969,6 +2050,24 @@ class EmbeddedBlockContentControllerTest {
         assertEquals(networkError, states.last())
         assertEquals(1, providers.single().releaseCount)
         assertTrue(providers.single().withheldShows.isEmpty())
+    }
+
+    @Test
+    fun `a data failure in a new session collapses the page it covers at once`() {
+        val providers = mutableListOf<SessionAwareProvider>()
+        val controller = sessionAwareController(providers)
+        controller.start()
+        blocksRegistry.lastHandle?.onContentResolved(content, placeAnswer(sessionEpoch = SessionEpoch(0L)))
+        blocksRegistry.endedSessions = setOf(SessionEpoch(0L))
+        controller.onSessionRenewed()
+
+        blocksRegistry.lastHandle?.onDataUnavailable(
+            placeAnswer(sessionEpoch = SessionEpoch(1L), isByOperation = true),
+            MindboxEmbeddedBlockFailReason.NETWORK_ERROR,
+        )
+
+        assertEquals(networkError, states.last())
+        assertEquals(1, providers.single().releaseCount)
     }
 
     @Test

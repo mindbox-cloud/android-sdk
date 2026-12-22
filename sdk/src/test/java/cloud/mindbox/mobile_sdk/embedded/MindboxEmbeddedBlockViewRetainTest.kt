@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import com.google.gson.JsonElement
 import cloud.mindbox.mobile_sdk.embedded.webview.DataPushOutcome
 import cloud.mindbox.mobile_sdk.embedded.webview.EmbeddedUpdatableContentProvider
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
@@ -118,7 +119,7 @@ class MindboxEmbeddedBlockViewRetainTest {
             releaseCount++
         }
 
-        override fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit) {
+        override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
             hasRenderedLastData = false
             pushResult = onResult
         }
@@ -127,6 +128,7 @@ class MindboxEmbeddedBlockViewRetainTest {
             params: Map<String, String>,
             sessionEpoch: SessionEpoch,
             selectionTime: Milliseconds,
+            dynamicParams: Map<String, JsonElement>?,
             onResult: (DataPushOutcome) -> Unit,
         ) {
             hasRenderedLastData = false

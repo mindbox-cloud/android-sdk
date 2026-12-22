@@ -50,6 +50,7 @@ import com.google.gson.JsonObject
 import cloud.mindbox.mobile_sdk.inapp.presentation.OnShowInAppOutcome
 import cloud.mindbox.mobile_sdk.inapp.presentation.ShowInAppOutcome
 import com.google.gson.JsonParser
+import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import com.google.gson.JsonPrimitive
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -155,11 +156,12 @@ class EmbeddedBlockWebViewHolderTest {
         context: Context,
         ackBudget: Milliseconds = Constants.WebView.readyTimeout,
         selectionTime: Milliseconds = Milliseconds(0L),
+        layer: Layer.WebViewLayer = InAppStub.getEmbeddedWebViewLayer(),
     ): EmbeddedBlockWebViewHolder =
         EmbeddedBlockWebViewHolder(
             inAppId = "embedded-id",
             placeSystemName = PlaceKey.of("main-screen-top"),
-            layer = InAppStub.getEmbeddedWebViewLayer(),
+            layer = layer,
             context = context,
             frequency = Frequency(Frequency.Delay.Unlimited),
             tags = null,
@@ -342,6 +344,36 @@ class EmbeddedBlockWebViewHolderTest {
         holder.updateParams(mapOf("items" to "[]")) {}
         await { lastOutgoingMessage()?.get("action")?.asString == "initDataUpdated" }
         assertFalse(lastOutgoingPayload()!!.has("cart"))
+    }
+
+    @Test
+    fun `ready carries the data the operation of the winner answered next to the params of the config`() {
+        holder.release()
+        holder = blockOn(
+            application,
+            layer = InAppStub.getEmbeddedWebViewLayer().copy(dynamicParams = mapOf("html" to JsonPrimitive("<b>Hello, Anna</b>"))),
+        )
+        startAndAwaitPageLoad()
+
+        postFromPage(request(action = "ready", payload = "{}"))
+        await { lastOutgoingMessage()?.get("action")?.asString == "ready" }
+
+        val payload = lastOutgoingPayload()!!
+        assertEquals("<b>Hello, Anna</b>", payload.get("html").asString)
+        assertTrue(payload.get("items").isJsonArray)
+    }
+
+    @Test
+    fun `a data push carries the data of the operation that came with it`() {
+        startAndAwaitPageLoad()
+        postFromPage(request(action = "ready", payload = "{}"))
+        await { lastOutgoingMessage()?.get("action")?.asString == "ready" }
+        assertFalse(lastOutgoingPayload()!!.has("html"))
+
+        holder.updateParams(mapOf("items" to "[]"), mapOf("html" to JsonPrimitive("<b>Hello, Anna</b>"))) {}
+        await { lastOutgoingMessage()?.get("action")?.asString == "initDataUpdated" }
+
+        assertEquals("<b>Hello, Anna</b>", lastOutgoingPayload()!!.get("html").asString)
     }
 
     @Test
@@ -1762,6 +1794,8 @@ class EmbeddedBlockWebViewHolderTest {
             timeProvider = clock,
             sessionStorageManager = sessionStorage,
             inAppFailureTracker = mockk(relaxed = true),
+            dynamicParamsLoader = mockk(relaxed = true),
+            featureToggleManager = mockk(relaxed = true),
         )
         val recorded = ConcurrentLinkedQueue<Pair<SessionEpoch, Boolean>>()
         every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } answers {

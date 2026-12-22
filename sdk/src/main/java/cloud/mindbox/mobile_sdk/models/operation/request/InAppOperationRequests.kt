@@ -88,6 +88,9 @@ internal enum class FailureReason(val value: String) {
     @SerializedName("wait_budget_exceeded")
     WAIT_BUDGET_EXCEEDED("wait_budget_exceeded"),
 
+    @SerializedName("dynamic_params_loading_failed")
+    DYNAMIC_PARAMS_LOADING_FAILED("dynamic_params_loading_failed"),
+
     @SerializedName("unknown_error")
     UNKNOWN_ERROR("unknown_error")
 }

@@ -1,5 +1,7 @@
 package cloud.mindbox.mobile_sdk.inapp.domain.models
 
+import com.google.gson.JsonElement
+
 internal sealed class Layer {
     internal data class ImageLayer(
         val action: Action,
@@ -29,5 +31,6 @@ internal sealed class Layer {
         val type: String?,
         val params: Map<String, String> = emptyMap(),
         val dynamicParamsLoadingStrategy: DynamicParamsLoadingStrategy? = null,
+        val dynamicParams: Map<String, JsonElement>? = null,
     ) : Layer()
 }

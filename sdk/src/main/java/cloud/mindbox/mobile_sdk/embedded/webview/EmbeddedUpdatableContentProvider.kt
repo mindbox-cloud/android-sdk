@@ -5,6 +5,7 @@ import cloud.mindbox.mobile_sdk.embedded.EmbeddedContentProvider
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.models.SessionEpoch
+import com.google.gson.JsonElement
 
 internal enum class DataPushOutcome {
     CONFIRMED,
@@ -15,13 +16,18 @@ internal enum class DataPushOutcome {
 internal interface EmbeddedUpdatableContentProvider : EmbeddedContentProvider {
 
     @MainThread
-    fun updateParams(params: Map<String, String>, onResult: (DataPushOutcome) -> Unit)
+    fun updateParams(
+        params: Map<String, String>,
+        dynamicParams: Map<String, JsonElement>? = null,
+        onResult: (DataPushOutcome) -> Unit,
+    )
 
     @MainThread
     fun refreshForSession(
         params: Map<String, String>,
         sessionEpoch: SessionEpoch,
         selectionTime: Milliseconds,
+        dynamicParams: Map<String, JsonElement>? = null,
         onResult: (DataPushOutcome) -> Unit,
     )
 

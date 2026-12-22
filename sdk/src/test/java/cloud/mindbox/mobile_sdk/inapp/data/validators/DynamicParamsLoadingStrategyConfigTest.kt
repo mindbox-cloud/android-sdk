@@ -60,13 +60,57 @@ internal class DynamicParamsLoadingStrategyConfigTest {
         assertTrue(dataModule.inAppValidator.validateInAppVersion(inApp))
         val modal = serializationManager.deserializeToInAppFormDto(inApp.form, inApp.id)?.variants?.single() as PayloadDto.ModalWindowDto
         val webViewLayer = modal.content?.background?.layers?.single() as WebViewLayerDto
-        assertEquals(TicketDto(required = true, timeout = "00:00:02"), webViewLayer.dynamicParamsLoadingStrategy?.ticket)
+        val strategyDto = webViewLayer.dynamicParamsLoadingStrategy!!
+        assertEquals(TicketDto(required = true, timeout = "00:00:02"), strategyDto.ticket)
+        assertEquals("Template.Personalize", strategyDto.operation)
+        assertEquals(
+            JsonParser.parseString("""{"revisionId":"79238912-bd73-5f2e-aace-9410710f678a","type":"inapps"}"""),
+            strategyDto.body,
+        )
+        assertEquals(JsonParser.parseString("""{"personalizerResult.status":"Rendered"}"""), strategyDto.successCondition)
+        assertEquals(JsonParser.parseString("""{"html":"personalizerResult.html"}"""), strategyDto.params)
         assertTrue(modalWindowValidator.isValid(modal))
     }
 
-    private fun webViewLayer(ticket: String): String =
+    @Test
+    fun `a webview modal is invalid when a field of the operation is missing or has a value of another type`() {
+        val cases = mapOf(
+            "no operation" to operationFields(operation = null),
+            "blank operation" to operationFields(operation = "\"\""),
+            "operation is an object" to operationFields(operation = "{}"),
+            "no body" to operationFields(body = null),
+            "body is a string" to operationFields(body = "\"revision\""),
+            "body is an array" to operationFields(body = "[]"),
+            "no successCondition" to operationFields(successCondition = null),
+            "successCondition is a string" to operationFields(successCondition = "\"Rendered\""),
+            "no params" to operationFields(params = null),
+            "empty params" to operationFields(params = "{}"),
+            "params is an array" to operationFields(params = "[\"html\"]"),
+            "a param path is a number" to operationFields(params = "{\"html\":1}"),
+        )
+
+        cases.forEach { (name, fields) ->
+            val modal = modalOf(webViewLayer(ticket = """{"required":true,"timeout":"00:00:02"}""", operationFields = fields))
+
+            assertFalse(name, modalWindowValidator.isValid(modal))
+        }
+    }
+
+    private fun operationFields(
+        operation: String? = "\"Template.Personalize\"",
+        body: String? = "{\"revisionId\":\"revision-id\",\"type\":\"inapps\"}",
+        successCondition: String? = "{\"personalizerResult.status\":\"Rendered\"}",
+        params: String? = "{\"html\":\"personalizerResult.html\"}",
+    ): String = listOfNotNull(
+        operation?.let { value -> "\"operation\":$value" },
+        body?.let { value -> "\"body\":$value" },
+        successCondition?.let { value -> "\"successCondition\":$value" },
+        params?.let { value -> "\"params\":$value" },
+    ).joinToString(separator = "") { field -> ",$field" }
+
+    private fun webViewLayer(ticket: String, operationFields: String = operationFields()): String =
         """{"${'$'}type":"webview","baseUrl":"https://inapp.local/popup","contentUrl":"https://inapp.local/content.html",""" +
-            """"dynamicParamsLoadingStrategy":{"${'$'}type":"ByOperationLoadingStrategy","ticket":$ticket}}"""
+            """"dynamicParamsLoadingStrategy":{"${'$'}type":"ByOperationLoadingStrategy","ticket":$ticket$operationFields}}"""
 
     private fun modalOf(vararg layers: String): PayloadDto.ModalWindowDto {
         val form = """{"variants":[{"${'$'}type":"modal","content":{"background":{"layers":[${layers.joinToString(",")}]},"elements":[]}}]}"""
