@@ -476,6 +476,7 @@ public object Mindbox : MindboxLog {
      * @param channelId the id of the channel the app shows the push in. Without it, only the notifications
      * of the app are checked. If the channel is not created yet, the delivery is confirmed.
      */
+    @JvmOverloads
     public fun onPushReceived(
         context: Context,
         message: Any,
