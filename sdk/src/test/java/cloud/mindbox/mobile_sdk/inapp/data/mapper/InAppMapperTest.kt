@@ -287,13 +287,16 @@ class InAppMapperTest {
 
     @Test
     fun `mapToInAppConfig maps the dynamic params loading strategy of a webview layer`() {
+        val operationFields = """"operation":"Template.Personalize","body":{"revisionId":"revision-id","type":"inapps"},""" +
+            """"successCondition":{"personalizerResult.status":"Rendered"},"params":{"html":"personalizerResult.html"}"""
         val cases = listOf(
-            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":true,"timeout":"00:00:05"}}""" to
-                DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = Milliseconds(5_000L)),
-            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":true,"timeout":"00:00:00.5"}}""" to
-                DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = Milliseconds(500L)),
-            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":false,"timeout":"00:00:03"}}""" to
-                DynamicParamsLoadingStrategy.ByOperation(withTicket = false, ticketTimeout = Milliseconds(3_000L)),
+            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":true,"timeout":"00:00:05"},$operationFields}""" to
+                InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(5_000L)),
+            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":true,"timeout":"00:00:00.5"},$operationFields}""" to
+                InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(500L)),
+            """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":false,"timeout":"00:00:03"},$operationFields}""" to
+                InAppStub.getByOperationStrategy(withTicket = false, ticketTimeout = Milliseconds(3_000L)),
+            """{"${'$'}type":"ByUrlLoadingStrategy"}""" to DynamicParamsLoadingStrategy.ByUrl,
             null to null,
         )
         cases.forEach { (strategyJson, expected) ->
@@ -314,7 +317,14 @@ class InAppMapperTest {
         val firstLayer = content.background!!.layers!!.single() as BackgroundDto.LayerDto.WebViewLayerDto
         val layerValidatorsDoNotCheck = firstLayer.copy(
             contentUrl = "https://blocks.local/ignored.html",
-            dynamicParamsLoadingStrategy = DynamicParamsLoadingStrategyDto(type = "FutureLoadingStrategy", ticket = null),
+            dynamicParamsLoadingStrategy = DynamicParamsLoadingStrategyDto(
+                type = "FutureLoadingStrategy",
+                ticket = null,
+                operation = null,
+                body = null,
+                successCondition = null,
+                params = null,
+            ),
         )
         val variant = embeddedDto.copy(
             content = content.copy(background = BackgroundDto(layers = listOf(firstLayer, layerValidatorsDoNotCheck)))

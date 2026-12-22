@@ -2,8 +2,11 @@ package cloud.mindbox.mobile_sdk.inapp.data.validators
 
 import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto.LayerDto.WebViewLayerDto.DynamicParamsLoadingStrategyDto
 import cloud.mindbox.mobile_sdk.inapp.data.dto.BackgroundDto.LayerDto.WebViewLayerDto.DynamicParamsLoadingStrategyDto.TicketDto
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,25 +21,84 @@ internal class DynamicParamsLoadingStrategyValidatorTest {
     fun `isValid accepts a by operation strategy with a valid ticket section`() {
         every { ticketValidator.isValid(ticket) } returns true
 
-        assertTrue(strategyValidator.isValid(byOperation(ticket)))
+        assertTrue(strategyValidator.isValid(byOperation()))
+    }
+
+    @Test
+    fun `isValid accepts a by operation strategy without success conditions`() {
+        every { ticketValidator.isValid(ticket) } returns true
+
+        assertTrue(strategyValidator.isValid(byOperation(successCondition = json("{}"))))
     }
 
     @Test
     fun `isValid rejects a by operation strategy with an invalid ticket section`() {
         every { ticketValidator.isValid(ticket) } returns false
 
-        assertFalse(strategyValidator.isValid(byOperation(ticket)))
+        assertFalse(strategyValidator.isValid(byOperation()))
     }
 
     @Test
     fun `isValid rejects a strategy of an unknown or missing type without checking its ticket section`() {
         listOf("FutureLoadingStrategy", null).forEach { type ->
-            assertFalse("$type", strategyValidator.isValid(DynamicParamsLoadingStrategyDto(type = type, ticket = ticket)))
+            assertFalse("$type", strategyValidator.isValid(byOperation().copy(type = type)))
+        }
+        verify(exactly = 0) { ticketValidator.isValid(any()) }
+    }
+
+    @Test
+    fun `isValid rejects a by url strategy until it is supported`() {
+        assertFalse(strategyValidator.isValid(byOperation().copy(type = DynamicParamsLoadingStrategyDto.BY_URL_TYPE_JSON_NAME)))
+        assertFalse(
+            strategyValidator.isValid(
+                DynamicParamsLoadingStrategyDto(
+                    type = DynamicParamsLoadingStrategyDto.BY_URL_TYPE_JSON_NAME,
+                    ticket = null,
+                    operation = null,
+                    body = null,
+                    successCondition = null,
+                    params = null,
+                )
+            )
+        )
+        verify(exactly = 0) { ticketValidator.isValid(any()) }
+    }
+
+    @Test
+    fun `isValid rejects a by operation strategy whose operation fields cannot be used`() {
+        every { ticketValidator.isValid(ticket) } returns true
+        val cases = mapOf(
+            "operation is missing" to byOperation(operation = null),
+            "operation is blank" to byOperation(operation = " "),
+            "body is missing" to byOperation(body = null),
+            "successCondition is missing" to byOperation(successCondition = null),
+            "successCondition has a blank path" to byOperation(successCondition = json("""{" ":"Rendered"}""")),
+            "params are missing" to byOperation(params = null),
+            "params are empty" to byOperation(params = json("{}")),
+            "params have a blank name" to byOperation(params = json("""{"":"personalizerResult.html"}""")),
+            "params have a blank path" to byOperation(params = json("""{"html":" "}""")),
+            "params have a path that is not a string" to byOperation(params = json("""{"html":1}""")),
+            "params have a path that is an object" to byOperation(params = json("""{"html":{"path":"a"}}""")),
+        )
+
+        cases.forEach { (name, strategy) ->
+            assertFalse(name, strategyValidator.isValid(strategy))
         }
     }
 
-    private fun byOperation(ticket: TicketDto) = DynamicParamsLoadingStrategyDto(
+    private fun json(value: String): JsonObject = JsonParser.parseString(value).asJsonObject
+
+    private fun byOperation(
+        operation: String? = "Template.Personalize",
+        body: JsonObject? = json("""{"revisionId":"revision-id","type":"inapps"}"""),
+        successCondition: JsonObject? = json("""{"personalizerResult.status":"Rendered"}"""),
+        params: JsonObject? = json("""{"html":"personalizerResult.html"}"""),
+    ) = DynamicParamsLoadingStrategyDto(
         type = DynamicParamsLoadingStrategyDto.BY_OPERATION_TYPE_JSON_NAME,
         ticket = ticket,
+        operation = operation,
+        body = body,
+        successCondition = successCondition,
+        params = params,
     )
 }

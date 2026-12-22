@@ -2,6 +2,7 @@ package cloud.mindbox.mobile_sdk.inapp.data.dto
 
 import cloud.mindbox.mobile_sdk.inapp.data.dto.deserializers.TicketRequiredDeserializer
 import cloud.mindbox.mobile_sdk.inapp.data.dto.deserializers.WebViewParamsDeserializer
+import com.google.gson.JsonObject
 import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
 
@@ -85,6 +86,14 @@ internal data class BackgroundDto(
                 val type: String?,
                 @SerializedName("ticket")
                 val ticket: TicketDto?,
+                @SerializedName("operation")
+                val operation: String?,
+                @SerializedName("body")
+                val body: JsonObject?,
+                @SerializedName("successCondition")
+                val successCondition: JsonObject?,
+                @SerializedName("params")
+                val params: JsonObject?,
             ) {
                 internal data class TicketDto(
                     @SerializedName("required")
@@ -96,6 +105,7 @@ internal data class BackgroundDto(
 
                 internal companion object {
                     const val BY_OPERATION_TYPE_JSON_NAME = "ByOperationLoadingStrategy"
+                    const val BY_URL_TYPE_JSON_NAME = "ByUrlLoadingStrategy"
                 }
             }
         }

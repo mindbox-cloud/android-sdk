@@ -135,6 +135,7 @@ internal class InAppMessageManagerImpl(
             is DynamicParamsLoadingStrategy.ByOperation -> if (strategy.withTicket) {
                 inAppScope.launch { ticketManager.requestTicket(strategy.ticketTimeout) }
             }
+            is DynamicParamsLoadingStrategy.ByUrl -> Unit
         }
     }
 

@@ -431,8 +431,8 @@ internal class InAppMessageManagerTest {
     @Test
     fun `an in-app that loads dynamic params is not shown and asks for a ticket only when it needs one and the show limits allow it`() = runTest {
         val timeout = Milliseconds(5_000L)
-        val withTicket = DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = timeout)
-        val withoutTicket = DynamicParamsLoadingStrategy.ByOperation(withTicket = false, ticketTimeout = timeout)
+        val withTicket = InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = timeout)
+        val withoutTicket = InAppStub.getByOperationStrategy(withTicket = false, ticketTimeout = timeout)
         val cases = listOf(
             Triple(withTicket, ShowReservationOutcome.GRANTED, 1),
             Triple(withTicket, ShowReservationOutcome.REFUSED, 0),
@@ -465,7 +465,7 @@ internal class InAppMessageManagerTest {
     @Test
     fun `the next in-app is shown while the ticket request is still waiting`() = runTest {
         val timeout = Milliseconds(5_000L)
-        val waiting = webViewInApp(DynamicParamsLoadingStrategy.ByOperation(withTicket = true, ticketTimeout = timeout))
+        val waiting = webViewInApp(InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = timeout))
         val next = webViewInApp(strategy = null).copy(id = "next")
         val inAppToShowFlow = MutableSharedFlow<Pair<InApp, Milliseconds>>()
         coEvery { ticketManager.requestTicket(any()) } coAnswers { awaitCancellation() }
