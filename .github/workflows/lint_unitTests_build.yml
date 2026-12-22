@@ -69,7 +69,6 @@ jobs:
             } >> "$GITHUB_OUTPUT"
 
       - name: Run ktlintCheck on changed files
-        if: steps.get_changed_files.outputs.CHANGED_FILES != ''
         env:
           CHANGED_FILES: ${{ steps.get_changed_files.outputs.CHANGED_FILES }}
         run: ./gradlew ktlintCheck -PinternalKtlintGitFilter="$CHANGED_FILES"
