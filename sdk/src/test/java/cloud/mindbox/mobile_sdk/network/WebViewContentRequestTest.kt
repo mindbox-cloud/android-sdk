@@ -17,7 +17,10 @@ class WebViewContentRequestTest {
 
     private val url = "https://cdn.example/stories.html"
 
-    private val request = WebViewContentRequest(url = url, listener = {}, errorListener = {})
+    private val request = request()
+
+    private fun request(shouldCache: Boolean = false) =
+        WebViewContentRequest(url = url, shouldCache = shouldCache, listener = {}, errorListener = {})
 
     @Before
     fun setUp() {
@@ -64,7 +67,26 @@ class WebViewContentRequestTest {
     }
 
     @Test
-    fun `the page is never served from the volley cache`() {
-        assertFalse(request.shouldCache())
+    fun `the page is cached only when it is asked to`() {
+        assertTrue(request(shouldCache = true).shouldCache())
+        assertFalse(request(shouldCache = false).shouldCache())
+    }
+
+    @Test
+    fun `a page is stored for as long as its cache headers allow`() {
+        val response = NetworkResponse(
+            200,
+            "<html>".toByteArray(),
+            false,
+            143L,
+            listOf(Header("Cache-Control", "public, max-age=600"), Header("ETag", "\"abc\"")),
+        )
+        val now = System.currentTimeMillis()
+
+        val entry = request(shouldCache = true).parseNetworkResponse(response).cacheEntry!!
+
+        assertTrue(entry.ttl in (now + 599_000L)..(now + 660_000L))
+        assertFalse(entry.isExpired)
+        assertEquals("\"abc\"", entry.etag)
     }
 }

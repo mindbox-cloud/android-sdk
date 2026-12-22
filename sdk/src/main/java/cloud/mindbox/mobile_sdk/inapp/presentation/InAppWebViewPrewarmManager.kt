@@ -260,7 +260,7 @@ internal class InAppWebViewPrewarmManagerImpl(
         mindboxLogI("[WebView] Prewarm: preconnect to ${plan.preconnectOrigins.joinToString(",")} under ${plan.baseUrl}")
         engine.loadPreconnectPage(plan.preconnectHtml, plan.baseUrl, userAgentSuffix)
 
-        val html = runCatching { gatewayManager.value.fetchWebViewContent(plan.contentUrl) }
+        val html = runCatching { gatewayManager.value.fetchWebViewContent(plan.contentUrl, shouldCache = webViewCachePolicy.isCacheEnabled) }
             .getOrElse { error ->
                 if (error is CancellationException) return
                 mindboxLogW("[WebView] Prewarm: content page fetch failed: $error")

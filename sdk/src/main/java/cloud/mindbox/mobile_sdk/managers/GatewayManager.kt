@@ -621,11 +621,12 @@ internal class GatewayManager(
         }
     }
 
-    suspend fun fetchWebViewContent(contentUrl: String): String {
+    suspend fun fetchWebViewContent(contentUrl: String, shouldCache: Boolean): String {
         return suspendCancellableCoroutine { continuation ->
             try {
                 val request = WebViewContentRequest(
                     url = contentUrl,
+                    shouldCache = shouldCache,
                     listener = { response -> continuation.resume(response) },
                     errorListener = { error -> continuation.resumeWithException(error) },
                 )

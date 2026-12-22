@@ -110,7 +110,7 @@ internal class InAppSupersedeEndToEndTest {
         mockkObject(DbManager)
         mockkObject(MindboxLoggerImpl)
         every { DbManager.listenConfigurations() } returns flowOf(mockk<Configuration>(relaxed = true))
-        coEvery { gatewayManager.fetchWebViewContent(any()) } returns "<html>story</html>"
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } returns "<html>story</html>"
         stories.forEach { (id, inApp) ->
             coEvery { inAppInteractor.getInAppToShowById(id) } returns InAppToShow(inApp, inApp.form.variants.first())
         }
@@ -411,7 +411,7 @@ internal class InAppSupersedeEndToEndTest {
         mockkObject(Mindbox)
         every { Mindbox.mindboxScope } returns CoroutineScope(Dispatchers.Unconfined)
         val firstContent = CompletableDeferred<String>()
-        coEvery { gatewayManager.fetchWebViewContent(contentUrlOf("story-1")) } coAnswers { firstContent.await() }
+        coEvery { gatewayManager.fetchWebViewContent(contentUrlOf("story-1"), any()) } coAnswers { firstContent.await() }
         askToShow("story-1")
         await { onScreenId() == "story-1" }
 
@@ -430,7 +430,7 @@ internal class InAppSupersedeEndToEndTest {
         mockkObject(Mindbox)
         every { Mindbox.mindboxScope } returns CoroutineScope(Dispatchers.Unconfined)
         val content = CompletableDeferred<String>()
-        coEvery { gatewayManager.fetchWebViewContent(contentUrlOf("story-1")) } coAnswers { content.await() }
+        coEvery { gatewayManager.fetchWebViewContent(contentUrlOf("story-1"), any()) } coAnswers { content.await() }
         askToShow("story-1")
         await { onScreenId() == "story-1" }
         val story = onScreen()!!

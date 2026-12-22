@@ -641,7 +641,7 @@ internal class WebViewInAppViewHolder(
 
                 layer.contentUrl?.let { contentUrl ->
                     runCatching {
-                        gatewayManager.fetchWebViewContent(contentUrl)
+                        gatewayManager.fetchWebViewContent(contentUrl, shouldCache = webViewCachePolicy.isCacheEnabled)
                     }.onSuccess { response: String ->
                         controller.executeOnViewThread {
                             if (isClosed) return@executeOnViewThread

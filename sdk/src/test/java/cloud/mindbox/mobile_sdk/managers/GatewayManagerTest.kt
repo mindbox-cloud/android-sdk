@@ -798,7 +798,7 @@ class GatewayManagerTest {
 
     @Test
     fun `fetchWebViewContent resumes with the page the request answers with`() = runTest {
-        val page = async { gatewayManager.fetchWebViewContent("https://cdn.test/page.html") }
+        val page = async { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) }
         runCurrent()
 
         queuedWebViewContentRequest().answer("<html>page</html>")
@@ -807,8 +807,21 @@ class GatewayManagerTest {
     }
 
     @Test
+    fun `fetchWebViewContent caches the page only when it is asked to`() = runTest {
+        val requests = mutableListOf<Request<*>>()
+        val cached = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = true) }
+        val fresh = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) }
+        runCurrent()
+
+        verify(exactly = 2) { mockMindboxServiceGenerator.addToRequestQueue(capture(requests)) }
+        assertEquals(listOf(true, false), requests.map { request -> request.shouldCache() })
+        cached.cancel()
+        fresh.cancel()
+    }
+
+    @Test
     fun `fetchWebViewContent fails with the request's error`() = runTest {
-        val page = async { runCatching { gatewayManager.fetchWebViewContent("https://cdn.test/page.html") } }
+        val page = async { runCatching { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) } }
         runCurrent()
 
         queuedWebViewContentRequest().deliverError(VolleyError("no network"))
@@ -818,7 +831,7 @@ class GatewayManagerTest {
 
     @Test
     fun `fetchWebViewContent cancels its Volley request when the waiting coroutine is cancelled`() = runTest {
-        val job = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html") }
+        val job = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) }
         runCurrent()
         job.cancel()
         job.join()

@@ -409,7 +409,7 @@ internal class EmbeddedBlockWebViewHolder(
                 return@launch
             }
             runCatching {
-                gatewayManager.fetchWebViewContent(contentUrl)
+                gatewayManager.fetchWebViewContent(contentUrl, shouldCache = webViewCachePolicy.isCacheEnabled)
             }.onSuccess { response: String ->
                 controller.executeOnViewThread {
                     if (isReleased) return@executeOnViewThread

@@ -27,6 +27,7 @@ import cloud.mindbox.mobile_sdk.utils.Constants
 import cloud.mindbox.mobile_sdk.utils.RuntimeTypeAdapterFactory
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -103,7 +104,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
         mockkObject(MindboxLoggerImpl)
         engine = mockk(relaxed = true)
         gatewayManager = mockk(relaxed = true)
-        coEvery { gatewayManager.fetchWebViewContent(any()) } returns "<html></html>"
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } returns "<html></html>"
         featureToggleManager = mockk(relaxed = true) {
             every { isEnabled(any()) } returns true
         }
@@ -160,7 +161,9 @@ internal class InAppWebViewPrewarmManagerImplTest {
                 userAgentSuffix = any()
             )
         }
-        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent("https://mobile-static.mindbox.ru/content/index.html") }
+        coVerify(exactly = 1) {
+            gatewayManager.fetchWebViewContent("https://mobile-static.mindbox.ru/content/index.html", shouldCache = true)
+        }
         verify(exactly = 1) {
             engine.loadContentPage(
                 html = "<html></html>",
@@ -232,7 +235,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
     fun `terminal preempt during the content fetch prevents both the content load and the settle poll`() = runTest {
         every { Mindbox.mindboxScope } returns CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         // The real show starts while the prewarm is suspended in the content fetch.
-        coEvery { gatewayManager.fetchWebViewContent(any()) } coAnswers {
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } coAnswers {
             service.onRealShowWillStart()
             "<html></html>"
         }
@@ -249,7 +252,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
     @Test
     fun `a no-layers config arriving mid-fetch stops the content load from resurrecting a webview`() = runTest {
         every { Mindbox.mindboxScope } returns CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        coEvery { gatewayManager.fetchWebViewContent(any()) } coAnswers {
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } coAnswers {
             service.prewarmResources(configWith(InAppStub.getInApp()))
             "<html></html>"
         }
@@ -347,7 +350,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
         verify(exactly = 1) { engine.release() }
         verify(exactly = 0) { engine.loadPreconnectPage(any(), any(), any()) }
         verify(exactly = 0) { engine.loadContentPage(any(), any(), any()) }
-        coVerify(exactly = 0) { gatewayManager.fetchWebViewContent(any()) }
+        coVerify(exactly = 0) { gatewayManager.fetchWebViewContent(any(), any()) }
     }
 
     @Test
@@ -435,6 +438,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
     fun `prewarmOnInit is a no-op once a prior attempt already reached the engine`() {
         // Reaches the engine and consumes the one-shot.
         service.prewarmResources(configWith(webViewInApp))
+        clearMocks(MindboxPreferences, answers = false)
 
         service.prewarmOnInit()
 
@@ -515,6 +519,15 @@ internal class InAppWebViewPrewarmManagerImplTest {
     }
 
     @Test
+    fun `the page is warmed past the volley cache when the cached config turns the cache toggle off`() {
+        every { MindboxPreferences.inAppConfig } returns cachedConfigJson(prewarmToggle = true, cacheToggle = false)
+
+        service.prewarmOnInit()
+
+        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any(), shouldCache = false) }
+    }
+
+    @Test
     fun `prewarmOnInit primes the cache toggle from its own parse instead of a second deserialize`() {
         every { MindboxPreferences.inAppConfig } returns cachedConfigJson(prewarmToggle = true, cacheToggle = false)
 
@@ -567,7 +580,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
         service.prewarmOnInit()
 
         verify(exactly = 0) { engine.loadPreconnectPage(any(), any(), any()) }
-        coVerify(exactly = 0) { gatewayManager.fetchWebViewContent(any()) }
+        coVerify(exactly = 0) { gatewayManager.fetchWebViewContent(any(), any()) }
 
         processLifecycleState.value = Lifecycle.State.STARTED
 
@@ -582,7 +595,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
         service.prewarmResources(configWith(webViewInApp))
 
         verify(exactly = 0) { engine.loadPreconnectPage(any(), any(), any()) }
-        coVerify(exactly = 0) { gatewayManager.fetchWebViewContent(any()) }
+        coVerify(exactly = 0) { gatewayManager.fetchWebViewContent(any(), any()) }
 
         processLifecycleState.value = Lifecycle.State.STARTED
 
@@ -626,7 +639,7 @@ internal class InAppWebViewPrewarmManagerImplTest {
         processLifecycleState.value = Lifecycle.State.STARTED
 
         verify(exactly = 1) { engine.loadPreconnectPage(any(), any(), any()) }
-        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any()) }
+        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any(), any()) }
         verify(exactly = 1) { engine.loadContentPage(any(), any(), any()) }
     }
 

@@ -37,6 +37,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -69,6 +70,9 @@ class WebViewInAppViewHolderTest {
     private val inAppActionCallbacks: InAppActionCallbacks = mockk(relaxed = true)
     private val inAppInteractor: InAppInteractor = mockk()
     private val inAppMessageManager: InAppMessageManager = mockk()
+    private val webViewCachePolicy: InAppWebViewCachePolicy = mockk {
+        every { isCacheEnabled } returns false
+    }
     private val onBackPress = slot<() -> Unit>()
     private val backPressRegistrar: BackPressRegistrar = mockk {
         every { register(any(), capture(onBackPress)) } returns BackRegistration {}
@@ -87,15 +91,13 @@ class WebViewInAppViewHolderTest {
             every { inAppFailureTracker } returns this@WebViewInAppViewHolderTest.inAppFailureTracker
             every { inAppInteractor } returns this@WebViewInAppViewHolderTest.inAppInteractor
             every { inAppMessageManager } returns this@WebViewInAppViewHolderTest.inAppMessageManager
-            every { webViewCachePolicy } returns mockk<InAppWebViewCachePolicy> {
-                every { isCacheEnabled } returns false
-            }
+            every { webViewCachePolicy } returns this@WebViewInAppViewHolderTest.webViewCachePolicy
             stubBridgeHelpers(application)
         }
         mockkObject(DbManager)
         mockkObject(MindboxLoggerImpl)
         every { DbManager.listenConfigurations() } returns flowOf(mockk<Configuration>(relaxed = true))
-        coEvery { gatewayManager.fetchWebViewContent(any()) } returns "<html>inapp</html>"
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } returns "<html>inapp</html>"
 
         holder = WebViewInAppViewHolder(
             wrapper = InAppTypeWrapper(
@@ -132,10 +134,26 @@ class WebViewInAppViewHolderTest {
     }
 
     @Test
+    fun `the page is fetched through the cache when the cache toggle is on`() {
+        every { webViewCachePolicy.isCacheEnabled } returns true
+
+        showAndAwaitPageLoad()
+
+        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any(), shouldCache = true) }
+    }
+
+    @Test
+    fun `the page is fetched past the cache when the cache toggle is off`() {
+        showAndAwaitPageLoad()
+
+        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any(), shouldCache = false) }
+    }
+
+    @Test
     fun `a soft re-initialization of the SDK does not cancel an in-app's page load`() {
         val page = CompletableDeferred<String>()
         var isFetching = false
-        coEvery { gatewayManager.fetchWebViewContent(any()) } coAnswers {
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } coAnswers {
             isFetching = true
             page.await()
         }
