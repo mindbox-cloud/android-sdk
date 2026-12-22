@@ -4,12 +4,36 @@ import android.app.Application
 import android.content.Context
 import cloud.mindbox.mobile_sdk.di.modules.*
 import cloud.mindbox.mobile_sdk.logger.mindboxLogD
+import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
 
 internal object MindboxDI {
 
     internal lateinit var appModule: AppModule
 
+    private val deferredActions = LinkedHashMap<String, AppModule.() -> Unit>()
+
     fun isInitialized() = MindboxDI::appModule.isInitialized
+
+    fun runWhenInitialized(key: String, action: AppModule.() -> Unit) {
+        synchronized(deferredActions) {
+            if (!isInitialized()) {
+                mindboxLogD("MindboxDI is not initialized, '$key' is deferred until it is")
+                deferredActions.remove(key)
+                deferredActions[key] = action
+                return
+            }
+        }
+        appModule.action()
+    }
+
+    fun install(module: AppModule) {
+        synchronized(deferredActions) {
+            if (isInitialized()) return
+            appModule = module
+            deferredActions.values.forEach { action -> loggingRunCatching { module.action() } }
+            deferredActions.clear()
+        }
+    }
 
     fun init(appContext: Context) {
         if (isInitialized()) return
@@ -43,13 +67,15 @@ internal object MindboxDI {
             dataModule = dataModule
         )
 
-        appModule = AppModule(
-            applicationContextModule = appContextModule,
-            apiModule = apiModule,
-            dataModule = dataModule,
-            domainModule = domainModule,
-            monitoringModule = monitoringModule,
-            presentationModule = presentationModule,
+        install(
+            AppModule(
+                applicationContextModule = appContextModule,
+                apiModule = apiModule,
+                dataModule = dataModule,
+                domainModule = domainModule,
+                monitoringModule = monitoringModule,
+                presentationModule = presentationModule,
+            )
         )
     }
 }
