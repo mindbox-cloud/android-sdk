@@ -132,6 +132,9 @@ internal interface DataModule : MindboxModule {
     val migrationManager: MigrationManager
     val timeProvider: SystemTimeProvider
     val deliveryPauseManager: DeliveryPauseManager
+    val pushDeliveredManager: PushDeliveredManager
+    val pushDeliveryPauseManager: PushDeliveryPauseManager
+    val pushDeliveryQueueManager: PushDeliveryQueueManager
     val slidingExpirationParametersValidator: TimeSpanPositiveValidator
     val mobileConfigSettingsManager: MobileConfigSettingsManager
     val integerPositiveValidator: IntegerPositiveValidator

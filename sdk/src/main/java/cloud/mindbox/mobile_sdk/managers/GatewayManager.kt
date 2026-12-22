@@ -20,6 +20,7 @@ import cloud.mindbox.mobile_sdk.network.MindboxServiceGenerator
 import cloud.mindbox.mobile_sdk.network.WebViewContentRequest
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.toUrlQueryString
+import cloud.mindbox.mobile_sdk.utils.TimeProvider
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
 import com.android.volley.DefaultRetryPolicy
 import com.android.volley.DefaultRetryPolicy.DEFAULT_BACKOFF_MULT
@@ -38,6 +39,7 @@ import kotlin.coroutines.suspendCoroutine
 
 internal class GatewayManager(
     private val mindboxServiceGenerator: MindboxServiceGenerator,
+    private val timeProvider: () -> TimeProvider = { MindboxDI.appModule.timeProvider },
     private val trackingIdsResolver: () -> TrackingIdsResolver = { MindboxDI.appModule.trackingIdsResolver },
 ) {
 
@@ -148,13 +150,13 @@ internal class GatewayManager(
                 urlQueries[UrlQuery.OPERATION.value] = event.eventType.operation
                 urlQueries[UrlQuery.TRANSACTION_ID.value] = event.transactionId
                 urlQueries[UrlQuery.DATE_TIME_OFFSET.value] =
-                    getTimeOffset(event.enqueueTimestamp, shouldCountOffset)
+                    event.dateTimeOffset(shouldCountOffset, timeProvider().currentTimestamp()).interval.toString()
             }
 
             is EventType.TrackVisit -> {
                 urlQueries[UrlQuery.TRANSACTION_ID.value] = event.transactionId
                 urlQueries[UrlQuery.DATE_TIME_OFFSET.value] =
-                    getTimeOffset(event.enqueueTimestamp, shouldCountOffset)
+                    event.dateTimeOffset(shouldCountOffset, timeProvider().currentTimestamp()).interval.toString()
             }
 
             is EventType.SyncOperation -> {
@@ -297,6 +299,7 @@ internal class GatewayManager(
                     if (isOnTrackingHost) refusedByTrackingHost.add(event.transactionId)
                     onVolleyError(volleyError)
                 },
+                additionalHeaders = buildEventHeaders(event.eventType),
             ).apply {
                 setShouldCache(false)
                 val timeout = if (isOnTrackingHost) TRACKING_HOST_TIMEOUT_DELAY else TIMEOUT_DELAY
@@ -350,6 +353,26 @@ internal class GatewayManager(
         }
     }
 
+    private fun buildEventHeaders(eventType: EventType): Map<String, String> = when (eventType) {
+        is EventType.TrackVisit -> loggingRunCatching(emptyMap()) {
+            mapOf(
+                IntegrationFrameworkHeader.NAME to
+                    IntegrationFrameworkHeader.valueOf(MindboxPreferences.integrationFramework),
+            )
+        }
+
+        is EventType.AppInstalled,
+        is EventType.AppInstalledWithoutCustomer,
+        is EventType.AppInfoUpdated,
+        is EventType.AppKeepalive,
+        is EventType.AppTrackingIdsUpdated,
+        is EventType.AppTrackingKeepalive,
+        is EventType.PushClicked,
+        is EventType.AsyncOperation,
+        is EventType.SyncOperation,
+        -> emptyMap()
+    }
+
     private fun getRequestType(eventType: EventType): Int = when (eventType) {
         is EventType.AppInstalled,
         is EventType.AppInstalledWithoutCustomer,
@@ -362,15 +385,6 @@ internal class GatewayManager(
         is EventType.AsyncOperation,
         is EventType.SyncOperation,
         -> Request.Method.POST
-    }
-
-    private fun getTimeOffset(
-        timeMls: Long,
-        shouldCountOffset: Boolean,
-    ): String = if (shouldCountOffset) {
-        (System.currentTimeMillis() - timeMls).coerceAtLeast(0L).toString()
-    } else {
-        "0"
     }
 
     private fun <T : OperationResponseBaseInternal> handleSuccessResponse(

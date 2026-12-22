@@ -164,12 +164,7 @@ internal class WorkerDelegate {
         val countDownLatch = CountDownLatch(1)
         var sendResult = AsyncEventSendResult.RETRY_LATER
 
-        MindboxDI.appModule.gatewayManager.sendAsyncEvent(
-            configuration = configuration,
-            deviceUuid = deviceUuid,
-            event = event,
-            shouldCountOffset = shouldCountOffset
-        ) { result ->
+        val onResult: (AsyncEventSendResult) -> Unit = { result ->
             Mindbox.mindboxScope.launch {
                 if (result.isRemovedFromQueue) {
                     DbManager.removeEventFromQueue(event)
@@ -186,6 +181,13 @@ internal class WorkerDelegate {
                 countDownLatch.countDown()
             }
         }
+        MindboxDI.appModule.gatewayManager.sendAsyncEvent(
+            configuration = configuration,
+            deviceUuid = deviceUuid,
+            event = event,
+            shouldCountOffset = shouldCountOffset,
+            onResult = onResult,
+        )
 
         try {
             countDownLatch.await()

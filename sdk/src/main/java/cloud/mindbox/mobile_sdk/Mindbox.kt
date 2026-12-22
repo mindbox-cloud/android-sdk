@@ -32,6 +32,7 @@ import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageFailureHandler
 import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageLoader
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.services.BackgroundWorkManager
+import cloud.mindbox.mobile_sdk.services.PushDeliveryWorkManager
 import cloud.mindbox.mobile_sdk.utils.*
 import cloud.mindbox.mobile_sdk.utils.MindboxUtils.Stopwatch
 import com.jakewharton.threetenabp.AndroidThreeTen
@@ -73,7 +74,6 @@ public object Mindbox : MindboxLog {
 
     private const val OPERATION_NAME_REGEX = "^[A-Za-z0-9-\\.]{1,249}\$"
     private const val DELIVER_TOKEN_DELAY = 1L
-    private const val INIT_PUSH_SERVICES_TIMEOUT = 5000L
     private const val IN_APP_CALLBACK_ACTION = "inAppCallback"
 
     public val coroutineExceptionHandler: CoroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -96,19 +96,19 @@ public object Mindbox : MindboxLog {
     private val trackingIdsResolver by mindboxInject { trackingIdsResolver }
     private val deviceUuidResolver by mindboxInject { deviceUuidResolver }
 
-    internal var pushServiceHandlers: List<PushServiceHandler> = listOf()
+    internal var pushServiceRegistry: PushServiceRegistry = PushServiceRegistry { mindboxScope }
+        @VisibleForTesting set
 
-    private val passedPushConverters = SingleInitDelegate<PushConverter>()
-    private var pushConverters: List<PushConverter> by passedPushConverters
+    internal val pushServiceHandlers: List<PushServiceHandler>
+        get() = pushServiceRegistry.initializedHandlers
 
     internal val configuredTrackingIdTypes: Set<String>?
-        get() = trackingIdTypesOf(configured = passedPushConverters, live = pushServiceHandlers)
+        get() = pushServiceRegistry.trackingIdTypes
 
     private val inAppMessageManager: InAppMessageManager by mindboxInject { inAppMessageManager }
 
     private val inAppMutex = Mutex()
     private val mutexUpdateAppInfo: Mutex = Mutex()
-    private val pushServiceMutex = Mutex()
 
     private val firstInitCall: AtomicBoolean = AtomicBoolean(true)
 
@@ -414,16 +414,18 @@ public object Mindbox : MindboxLog {
                 return@loggingRunCatching
             }
 
-            val notificationProvider = pushServiceHandlers.firstOrNull { handler ->
-                pushService.tag == handler.notificationProvider
-            }
-
-            if (notificationProvider == null) {
+            if (!pushServiceRegistry.isRegistered(context, pushService.tag)) {
                 mindboxLogW("Unknown token provider ${pushService.tag}. Skipping token update.")
                 return@loggingRunCatching
             }
+            if (!pushServiceRegistry.isSettled && pushService.tag !in MindboxPreferences.pushTokens) {
+                mindboxLogI("Push services are not known yet. ${pushService.tag} token is fetched on the next init")
+                return@loggingRunCatching
+            }
+            pushServiceRegistry.markAvailable(pushService.tag)
 
             mindboxScope.launch {
+                pushServiceRegistry.initializeProvider(context, pushService.tag)
                 updateAppInfo(context, PushToken(pushService.tag, token))
             }
         }
@@ -441,18 +443,84 @@ public object Mindbox : MindboxLog {
     }
 
     /**
-     * Creates and deliveries event of "Push delivered". Recommended call this method from
-     * background thread.
+     * Does not confirm the delivery of a push: the confirmation needs the whole push.
+     * Use `onPushReceived(context, message)` instead.
      *
-     * Use this method only if you have custom push handling you don't use [Mindbox.handleRemoteMessage].
-     * You must not call it otherwise.
+     * @param context is not used
+     * @param uniqKey is not used
+     */
+    @Deprecated(
+        message = "The delivery is not confirmed by the unique key. Pass the whole push: onPushReceived(context, message)",
+        level = DeprecationLevel.ERROR,
+    )
+    public fun onPushReceived(context: Context, uniqKey: String) {
+        logUniqueKeyNotConfirmed()
+    }
+
+    private fun logUniqueKeyNotConfirmed() {
+        mindboxLogE("onPushReceived(context, uniqKey) does not confirm the delivery. Pass the whole push: onPushReceived(context, message)")
+    }
+
+    /**
+     * Confirms the delivery of a Mindbox push notification that the app shows itself.
+     *
+     * Call it in `onMessageReceived` of your push service. Do not call it for a push shown with
+     * [Mindbox.handleRemoteMessage]: that method confirms the delivery itself.
+     * The method does not wait for the network and can be called from any thread.
+     * A push received when the notifications of the app are turned off or not allowed yet, or when the channel
+     * [channelId] or its group is turned off, is not confirmed.
      *
      * @param context used to initialize the main tools
-     * @param uniqKey - unique identifier of push notification
+     * @param message the push as received from Firebase, HMS or RuStore: the SDK times the delivery attempts
+     * by its push service.
+     * @param channelId the id of the channel the app shows the push in. Without it, only the notifications
+     * of the app are checked. If the channel is not created yet, the delivery is confirmed.
      */
-    public fun onPushReceived(context: Context, uniqKey: String): Unit = LoggingExceptionHandler.runCatching {
+    public fun onPushReceived(
+        context: Context,
+        message: Any,
+        channelId: String? = null,
+    ): Unit = loggingRunCatching {
+        if (message is String) {
+            logUniqueKeyNotConfirmed()
+            return@loggingRunCatching
+        }
+        val applicationContext = context.applicationContext
+        val (remoteMessage, provider) = convertRemoteMessage(applicationContext, message) ?: run {
+            mindboxLogI("onPushReceived. The message is not recognized as a Mindbox push: ${message.javaClass.name}")
+            return@loggingRunCatching
+        }
+        onPushReceived(
+            context = applicationContext,
+            uniqKey = remoteMessage.uniqueKey,
+            deliveredUrl = DeliveredUrl.of(remoteMessage.deliveredUrl),
+            provider = provider,
+            channelId = channelId,
+        )
+    }
+
+    internal fun onPushReceived(
+        context: Context,
+        uniqKey: String,
+        deliveredUrl: DeliveredUrl?,
+        provider: String?,
+        channelId: String?,
+    ): Unit = LoggingExceptionHandler.runCatching {
         initComponents(context)
-        MindboxLoggerImpl.d(this, "onPushReceived. uniqKey: $uniqKey")
+        val receivedAt = timeProvider.currentTimestamp()
+        mindboxLogD("onPushReceived. uniqKey: $uniqKey, hasDeliveredUrl: ${deliveredUrl != null}")
+        deliveredUrl?.let { url ->
+            if (PushNotificationManager.canShowNotification(context, channelId)) {
+                MindboxEventManager.pushDelivered(
+                    context = context,
+                    deliveredUrl = url,
+                    provider = provider,
+                    receivedAt = receivedAt,
+                )
+            } else {
+                mindboxLogI("onPushReceived. The delivery is not confirmed: the push will not be shown. uniqKey: $uniqKey")
+            }
+        }
 
         if (!MindboxPreferences.isFirstInitialize) {
             mindboxScope.launch {
@@ -514,20 +582,26 @@ public object Mindbox : MindboxLog {
      *
      * This method must be called synchronously in onCreate on an application class
      *
-     * If you must call it the other way, invoke [Mindbox.setPushServiceHandler] in [Application.onCreate] or else pushes won't be shown when application is inactive
+     * Without [pushServices] or with an empty list, the push services of the provider modules added to
+     * the app (`mindbox-firebase`, `mindbox-huawei`, `mindbox-rustore`) are used, in the order FCM, HCM,
+     * RuStore. To use no push services, leave the provider modules out of the app. A non-empty list
+     * decides which push services are used and in what order: services of provider modules missing
+     * from it are not used. Lists passed here and to [initPushServices] are merged.
      *
      * @param application used to initialize the main tools
      * @param configuration contains the data that is needed to connect to the Mindbox
-     * @param pushServices list, containing [MindboxPushService]s, i.e.
+     * @param pushServices optional list, containing [MindboxPushService]s, i.e.
      * ```
      *     listOf(MindboxFirebase, MindboxHuawei, MindboxRuStore)
      * ```
+     * `null`, the default, means the list is not given.
      */
     @MainThread
+    @JvmOverloads
     public fun init(
         application: Application,
         configuration: MindboxConfiguration,
-        pushServices: List<MindboxPushService>,
+        pushServices: List<MindboxPushService>? = null,
     ) {
         logI("Initialization with application started")
         initialize(application, configuration, pushServices)
@@ -539,20 +613,28 @@ public object Mindbox : MindboxLog {
      * This method should be called in
      * [Activity.onCreate] and should be used if you're unable to call [Mindbox.init] in [Application.onCreate] on an application class
      *
-     * If you use this method, invoke [Mindbox.setPushServiceHandler] in [Application.onCreate] or else pushes won't be shown when application is inactive
+     * Without [pushServices] or with an empty list, the push services of the provider modules added to
+     * the app (`mindbox-firebase`, `mindbox-huawei`, `mindbox-rustore`) are used, in the order FCM, HCM,
+     * RuStore. To use no push services, leave the provider modules out of the app. The SDK finds them by the manifest meta-data of their modules, so pushes are shown even when the
+     * app is started by a push and this method is not called. In such a process the services are not
+     * started and their tokens are not updated until this method or [Mindbox.initPushServices] is called.
+     * A non-empty list decides which push services are used and in what order. To keep that choice when the app is started by a push, pass the same list to
+     * [Mindbox.initPushServices] in [Application.onCreate].
      *
      * @param activity used to initialize the main tools
      * @param configuration contains the data that is needed to connect to the Mindbox
-     * @param pushServices list, containing [MindboxPushService]s, i.e.
+     * @param pushServices optional list, containing [MindboxPushService]s, i.e.
      * ```
      *     listOf(MindboxFirebase, MindboxHuawei, MindboxRuStore)
      * ```
+     * `null`, the default, means the list is not given.
      */
     @MainThread
+    @JvmOverloads
     public fun init(
         activity: Activity,
         configuration: MindboxConfiguration,
-        pushServices: List<MindboxPushService>,
+        pushServices: List<MindboxPushService>? = null,
     ) {
         logI("Initialization with activity started")
         initialize(activity, configuration, pushServices)
@@ -561,9 +643,10 @@ public object Mindbox : MindboxLog {
     private fun initialize(
         context: Context,
         configuration: MindboxConfiguration,
-        pushServices: List<MindboxPushService>,
+        pushServices: List<MindboxPushService>?,
     ): Unit = loggingRunCatching {
         verifyThreadExecution(methodName = "init")
+        pushServices?.let(pushServiceRegistry::registerExplicit)
         val currentProcessName = context.getCurrentProcessName()
         if (!context.isMainProcess(currentProcessName)) {
             logW("Skip Mindbox init not in main process! Current process $currentProcessName")
@@ -575,11 +658,10 @@ public object Mindbox : MindboxLog {
         // Prewarm stage 1: head start for webview in-apps from the cached config
         // (mirrors the iOS SDK's init-time prewarm; a real show always preempts it).
         MindboxDI.appModule.inAppWebViewPrewarmManager.prewarmOnInit()
-        pushConverters = selectPushServiceHandler(pushServices)
         logI(
             "init in $currentProcessName. firstInitCall: ${firstInitCall.get()}, " +
                 "configuration: $configuration, pushServices: " +
-                pushServices.joinToString(", ") { it.javaClass.simpleName } +
+                (pushServices?.joinToString(", ") { it.javaClass.simpleName } ?: "not given") +
                 ", SdkVersion:${getSdkVersion()}, CommonSdkVersion:${MindboxCommon.VERSION_NAME}",
         )
 
@@ -589,7 +671,7 @@ public object Mindbox : MindboxLog {
             userVisitManager.saveUserVisit()
         }
 
-        launchInitJob(context, configuration, pushServices)
+        launchInitJob(context, configuration)
         setupLifecycleManager(context)
         attachLifecycleCallbacks()
     }
@@ -597,12 +679,12 @@ public object Mindbox : MindboxLog {
     private fun launchInitJob(
         context: Context,
         configuration: MindboxConfiguration,
-        pushServices: List<MindboxPushService>,
     ) {
         initScope.launch {
             InitializeLock.await(InitializeLock.State.MIGRATION)
             val checkResult = checkConfig(configuration)
             val validatedConfiguration = validateConfiguration(configuration)
+            MindboxPreferences.integrationFramework = configuration.integrationFramework
             DbManager.saveConfigurations(Configuration(configuration))
             MindboxPreferences.shouldCollectTrackingIds =
                 !validatedConfiguration.disableTrackingIds
@@ -613,14 +695,15 @@ public object Mindbox : MindboxLog {
             }
 
             if (checkResult == ConfigUpdate.UPDATED) {
-                setPushServiceHandler(context, pushServices)
+                initializePushServices(context)
                 firstInitialization(context.applicationContext, validatedConfiguration)
             } else {
                 mindboxScope.launch {
-                    setPushServiceHandler(context, pushServices)
+                    initializePushServices(context)
                 }
                 MindboxEventManager.sendEventsIfExist(context.applicationContext)
             }
+            PushDeliveryWorkManager.enqueueAll(context.applicationContext)
             MindboxPreferences.uuidDebugEnabled = configuration.uuidDebugEnabled
         }.initState(InitializeLock.State.SAVE_MINDBOX_CONFIG)
             .invokeOnCompletion { throwable ->
@@ -724,7 +807,8 @@ public object Mindbox : MindboxLog {
      *
      * We recommend calling it synchronously in onCreate on an application class
      *
-     * If you must call it the other way, invoke [Mindbox.setPushServiceHandler] in [Application.onCreate] or else pushes won't be shown when application is inactive
+     * If you must call it the other way, pass the same [pushServices] to [Mindbox.initPushServices]
+     * in [Application.onCreate], so that the choice is known when the app is started by a push
      *
      * @param context used to initialize the main tools
      * @param configuration contains the data that is needed to connect to the Mindbox
@@ -732,6 +816,7 @@ public object Mindbox : MindboxLog {
      * ```
      *     listOf(MindboxFirebase, MindboxHuawei, MindboxRuStore)
      * ```
+     * `null` means the list is not given.
      * @Deprecated Use either [Mindbox.init] with application parameter or [Mindbox.init] with activity parameter
      */
     @Deprecated(
@@ -740,7 +825,7 @@ public object Mindbox : MindboxLog {
     public fun init(
         context: Context,
         configuration: MindboxConfiguration,
-        pushServices: List<MindboxPushService>,
+        pushServices: List<MindboxPushService>?,
     ) {
         logW("Use either Mindbox.init with application parameter or Mindbox.init with activity parameter")
         initialize(context = context, configuration = configuration, pushServices = pushServices)
@@ -821,65 +906,39 @@ public object Mindbox : MindboxLog {
     /**
      * Method to initialise push services
      *
-     * You must call this method in onCreate in your Application class if you call [Mindbox.init] not there
+     * Call this method in onCreate in your Application class if you call [Mindbox.init] not there.
+     * It starts the push services and updates their tokens in a process that was started by a push
+     * and where [Mindbox.init] is not called.
+     *
+     * Without [pushServices] or with an empty list, the push services of the provider modules added to
+     * the app (`mindbox-firebase`, `mindbox-huawei`, `mindbox-rustore`) are used, in the order FCM, HCM,
+     * RuStore, unless a non-empty list is passed to [Mindbox.init]. A non-empty list decides which push
+     * services are used and in what order. Lists passed here and to [Mindbox.init] are merged, so
+     * calling this method more than once is safe. To use no push services, leave the provider modules
+     * out of the app.
      *
      * @param context used to initialize the main tools
-     * @param pushServices list, containing [MindboxPushService]s, i.e.
+     * @param pushServices optional list, containing [MindboxPushService]s, i.e.
      * ```
      *     listOf(MindboxFirebase, MindboxHuawei, MindboxRuStore)
      * ```
+     * `null`, the default, means the list is not given.
      */
-    @MainThread
+    @JvmOverloads
     public fun initPushServices(
         context: Context,
-        pushServices: List<MindboxPushService>,
+        pushServices: List<MindboxPushService>? = null,
     ) {
-        verifyThreadExecution(methodName = "initPushServices")
         initComponents(context)
-        pushConverters = selectPushServiceHandler(pushServices)
+        pushServices?.let(pushServiceRegistry::registerExplicit)
         mindboxScope.launch {
             InitializeLock.await(InitializeLock.State.MIGRATION)
-            setPushServiceHandler(context, pushServices)
+            initializePushServices(context)
         }
     }
 
-    private suspend fun setPushServiceHandler(
-        context: Context,
-        pushServices: List<MindboxPushService>,
-    ): Unit = loggingRunCatchingSuspending {
-        if (pushServices.isEmpty()) {
-            mindboxLogW("initPushServices: Push services list is empty")
-            return@loggingRunCatchingSuspending
-        }
-
-        if (pushServiceHandlers.isNotEmpty()) {
-            mindboxLogI("initPushServices: Push services already initialized")
-            return@loggingRunCatchingSuspending
-        }
-
-        pushServiceMutex.withLock {
-            if (pushServiceHandlers.isNotEmpty()) {
-                mindboxLogI("initPushServices: Push services already initialized")
-                return@withLock
-            }
-
-            mindboxLogI("initPushServices: " + pushServices.joinToString { it.tag })
-            Stopwatch.start(Stopwatch.INIT_PUSH_SERVICES)
-
-            pushServiceHandlers = selectPushServiceHandler(pushServices)
-                .filter { it.isServiceAvailable(context) }
-
-            pushServiceHandlers.map { handler ->
-                mindboxScope.async {
-                    runCatching {
-                        handler.initService(context)
-                    }.getOrNull {
-                        mindboxLogE("initPushServices: ${handler.notificationProvider} failed to initialize", it)
-                    }
-                }
-            }.awaitAllWithTimeout(INIT_PUSH_SERVICES_TIMEOUT)
-
-            mindboxLogI("initPushServices completed in " + Stopwatch.stop(Stopwatch.INIT_PUSH_SERVICES))
+    private suspend fun initializePushServices(context: Context): Unit = loggingRunCatchingSuspending {
+        if (pushServiceRegistry.initialize(context)) {
             mindboxScope.launch {
                 if (!MindboxPreferences.isFirstInitialize) {
                     updateAppInfo(context)
@@ -892,12 +951,6 @@ public object Mindbox : MindboxLog {
         CoroutineScope(
             dispatcher + SupervisorJob() + coroutineExceptionHandler
         )
-
-    private fun selectPushServiceHandler(
-        pushServices: List<MindboxPushService>,
-    ): List<PushServiceHandler> =
-        pushServices
-            .map { it.getServiceHandler(MindboxLoggerImpl, LoggingExceptionHandler) }
 
     /**
      * Send track visit event after link or push was clicked for [Activity] with launchMode equals
@@ -1086,6 +1139,9 @@ public object Mindbox : MindboxLog {
     /**
      * Handles only Mindbox notification message from [HmsMessageService], [FirebaseMessageService], [RuStoreMessagingService].
      *
+     * A push received when the notifications of the app are turned off or not allowed yet, or when the channel
+     * [channelId] or its group is turned off, is not confirmed as delivered.
+     *
      * @param context context used for Mindbox initializing and push notification showing
      * @param message the [MindboxRemoteMessage] received from Firebase, HMS, RuStore
      * @param channelId the id of channel for Mindbox pushes
@@ -1127,26 +1183,17 @@ public object Mindbox : MindboxLog {
             logI("Cannot handle null message")
             return@loggingRunCatching false
         }
-        if (pushConverters.isEmpty()) {
-            logW("No push converters found")
-        }
-        val convertedMessage = when (message) {
-            is MindboxRemoteMessage -> message
-            else -> pushConverters.firstNotNullOfOrNull { handler ->
-                handler.convertToRemoteMessage(message)
-            }
-        }
-        if (convertedMessage == null) {
-            logW("Cannot convert message: $message")
+        val (convertedMessage, provider) = convertRemoteMessage(context, message) ?: run {
+            logW("Cannot convert message: ${message.javaClass.name}")
             return@loggingRunCatching false
-        } else {
-            logI("Try to handle converted message: $convertedMessage")
         }
+        logI("Try to handle converted message: $convertedMessage")
 
         runBlocking(mindboxScope.coroutineContext) {
             PushNotificationManager.handleRemoteMessage(
                 context = context,
                 remoteMessage = convertedMessage,
+                provider = provider,
                 channelId = channelId,
                 channelName = channelName,
                 pushSmallIcon = pushSmallIcon,
@@ -1154,6 +1201,19 @@ public object Mindbox : MindboxLog {
                 activities = activities,
                 defaultActivity = defaultActivity,
             )
+        }
+    }
+
+    private fun convertRemoteMessage(context: Context, message: Any): Pair<MindboxRemoteMessage, String?>? {
+        val handlers = pushServiceRegistry.resolveHandlers(context)
+        if (message is MindboxRemoteMessage) return message to null
+        if (handlers.isEmpty()) {
+            logW("No push converters found")
+        }
+        return handlers.firstNotNullOfOrNull { handler ->
+            handler.convertToRemoteMessage(message)?.let { converted ->
+                converted to handler.notificationProvider
+            }
         }
     }
 

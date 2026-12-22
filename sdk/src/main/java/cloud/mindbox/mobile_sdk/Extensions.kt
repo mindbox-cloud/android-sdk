@@ -5,8 +5,10 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.PackageManager.ApplicationInfoFlags
 import android.content.pm.PackageManager.PackageInfoFlags
 import android.content.res.Resources
 import android.os.Build
@@ -25,6 +27,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
+import cloud.mindbox.mobile_sdk.logger.mindboxLogW
 import cloud.mindbox.mobile_sdk.pushes.PushNotificationManager.EXTRA_UNIQ_PUSH_BUTTON_KEY
 import cloud.mindbox.mobile_sdk.pushes.PushNotificationManager.EXTRA_UNIQ_PUSH_KEY
 import cloud.mindbox.mobile_sdk.pushes.PushNotificationManager.IS_OPENED_FROM_PUSH_BUNDLE_KEY
@@ -40,6 +43,7 @@ import org.threeten.bp.LocalDateTime
 import org.threeten.bp.ZoneOffset
 import org.threeten.bp.ZonedDateTime
 import org.threeten.bp.format.DateTimeFormatter
+import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.Charset
 import java.util.Collections
@@ -57,6 +61,14 @@ internal fun LinkedHashMap<String, String>.toUrlQueryString(): String = loggingR
 }
 
 internal fun String.encode(): String = URLEncoder.encode(this, "UTF-8")
+
+internal fun String.isHttpsUrl(): Boolean = runCatching {
+    val uri = URI(this)
+    uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+}.getOrElse { error ->
+    mindboxLogW("Url is not valid: ${error.message ?: this}")
+    false
+}
 
 internal fun ZonedDateTime.convertToString() = runCatching {
     this.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'"))
@@ -193,6 +205,14 @@ internal fun PackageManager.getPackageInfoCompat(context: Context, flags: Int): 
         getPackageInfo(context.packageName, PackageInfoFlags.of(flags.toLong()))
     } else {
         getPackageInfo(context.packageName, flags)
+    }
+}
+
+internal fun PackageManager.getApplicationInfoCompat(context: Context, flags: Int): ApplicationInfo {
+    return if (Build.VERSION_CODES.TIRAMISU <= Build.VERSION.SDK_INT) {
+        getApplicationInfo(context.packageName, ApplicationInfoFlags.of(flags.toLong()))
+    } else {
+        getApplicationInfo(context.packageName, flags)
     }
 }
 

@@ -10,8 +10,10 @@ import cloud.mindbox.mobile_sdk.logger.mindboxLogI
 import cloud.mindbox.mobile_sdk.logger.mindboxLogW
 import cloud.mindbox.mobile_sdk.models.*
 import cloud.mindbox.mobile_sdk.models.operation.OperationResponseBaseInternal
+import cloud.mindbox.mobile_sdk.pushes.DeliveredUrl
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.services.BackgroundWorkManager
+import cloud.mindbox.mobile_sdk.services.PushDeliveryWorkManager
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
 import com.google.gson.Gson
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -111,6 +113,25 @@ internal object MindboxEventManager {
             context,
             Event(eventType = EventType.PushClicked, body = gson.toJson(clickData)),
         )
+    }
+
+    fun pushDelivered(
+        context: Context,
+        deliveredUrl: DeliveredUrl,
+        provider: String?,
+        receivedAt: Timestamp,
+    ): Unit = loggingRunCatching {
+        val delivery = PushDelivery(
+            url = deliveredUrl.value,
+            receivedAt = receivedAt.ms,
+            provider = provider,
+        )
+        Mindbox.eventScope.launch {
+            InitializeLock.await(InitializeLock.State.MIGRATION)
+            val deliveryId = DbManager.addPushDelivery(delivery) ?: return@launch
+            this@MindboxEventManager.mindboxLogI("Push delivery #$deliveryId was added to queue, provider: $provider")
+            PushDeliveryWorkManager.enqueue(context, deliveryId)
+        }
     }
 
     fun appStarted(

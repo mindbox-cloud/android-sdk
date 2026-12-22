@@ -3,8 +3,10 @@ package cloud.mindbox.mobile_sdk
 import android.content.Context
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
+import cloud.mindbox.mobile_sdk.annotations.MindboxWrapperApi
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.managers.SharedPreferencesManager
+import cloud.mindbox.mobile_sdk.models.IntegrationFrameworkHeader
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 
 /**
@@ -25,6 +27,7 @@ public class MindboxConfiguration private constructor(
     internal val uuidDebugEnabled: Boolean,
     internal val disableTrackingIds: Boolean,
     internal val operationsDomain: String? = null,
+    internal val integrationFramework: String? = null,
 ) {
 
     public constructor(builder: Builder) : this(
@@ -41,6 +44,7 @@ public class MindboxConfiguration private constructor(
         uuidDebugEnabled = builder.uuidDebugEnabled,
         disableTrackingIds = builder.disableTrackingIds,
         operationsDomain = builder.operationsDomain,
+        integrationFramework = builder.integrationFramework?.let(IntegrationFrameworkHeader::normalize),
     )
 
     internal fun copy(
@@ -57,6 +61,7 @@ public class MindboxConfiguration private constructor(
         uuidDebugEnabled: Boolean = this.uuidDebugEnabled,
         disableTrackingIds: Boolean = this.disableTrackingIds,
         operationsDomain: String? = this.operationsDomain,
+        integrationFramework: String? = this.integrationFramework,
     ) = MindboxConfiguration(
         previousInstallationId = previousInstallationId,
         previousDeviceUUID = previousDeviceUUID,
@@ -71,6 +76,7 @@ public class MindboxConfiguration private constructor(
         uuidDebugEnabled = uuidDebugEnabled,
         disableTrackingIds = disableTrackingIds,
         operationsDomain = operationsDomain,
+        integrationFramework = integrationFramework,
     )
 
     override fun toString(): String {
@@ -86,7 +92,8 @@ public class MindboxConfiguration private constructor(
             "shouldIncludeVersionCode = $shouldIncludeVersionCode, " +
             "uuidDebugEnabled = $uuidDebugEnabled, " +
             "disableTrackingIds = $disableTrackingIds, " +
-            "operationsDomain = $operationsDomain)"
+            "operationsDomain = $operationsDomain, " +
+            "integrationFramework = $integrationFramework)"
     }
 
     /**
@@ -113,6 +120,8 @@ public class MindboxConfiguration private constructor(
         internal var uuidDebugEnabled: Boolean = true
         internal var disableTrackingIds: Boolean = false
         internal var operationsDomain: String? = null
+        internal var integrationFramework: String? = null
+            private set
 
         /**
          * Specifies deviceUUID for Mindbox
@@ -238,6 +247,13 @@ public class MindboxConfiguration private constructor(
          */
         public fun operationsDomain(operationsDomain: String): Builder {
             this.operationsDomain = operationsDomain.trim().takeIf { it.isNotBlank() }
+            return this
+        }
+
+        @MindboxWrapperApi
+        @JvmSynthetic
+        public fun integrationFramework(integrationFramework: String?): Builder {
+            this.integrationFramework = integrationFramework
             return this
         }
 
