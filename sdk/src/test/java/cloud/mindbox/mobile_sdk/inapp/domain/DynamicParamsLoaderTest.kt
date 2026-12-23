@@ -115,6 +115,9 @@ internal class DynamicParamsLoaderTest {
         val cases = mapOf(
             """{"html":""}""" to "File $fileUrl has no value at html for param html",
             """{"html":null}""" to "File $fileUrl has no value at html for param html",
+            """{"html":"   "}""" to "File $fileUrl has no value at html for param html",
+            """{"html":[]}""" to "File $fileUrl has no value at html for param html",
+            """{"html":{}}""" to "File $fileUrl has no value at html for param html",
             """{"content":"<p>form</p>"}""" to "File $fileUrl has no value at html for param html",
             """["not","an","object"]""" to "File $fileUrl is something other than a JSON object",
             "<html><p>form</p></html>" to "File $fileUrl is something other than a JSON object",
