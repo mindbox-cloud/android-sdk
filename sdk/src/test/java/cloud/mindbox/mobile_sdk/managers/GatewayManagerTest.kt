@@ -830,6 +830,30 @@ class GatewayManagerTest {
     }
 
     @Test
+    fun `fetchWebViewContent keeps the first page when a stale cached page is followed by a refreshed one`() = runTest {
+        val page = async { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = true) }
+        runCurrent()
+        val request = queuedWebViewContentRequest()
+
+        request.answer("<html>cached</html>")
+        request.answer("<html>refreshed</html>")
+
+        assertEquals("<html>cached</html>", page.await())
+    }
+
+    @Test
+    fun `fetchWebViewContent keeps the first page when a stale cached page is followed by an error`() = runTest {
+        val page = async { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = true) }
+        runCurrent()
+        val request = queuedWebViewContentRequest()
+
+        request.answer("<html>cached</html>")
+        request.deliverError(VolleyError("no network"))
+
+        assertEquals("<html>cached</html>", page.await())
+    }
+
+    @Test
     fun `fetchWebViewContent cancels its Volley request when the waiting coroutine is cancelled`() = runTest {
         val job = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) }
         runCurrent()

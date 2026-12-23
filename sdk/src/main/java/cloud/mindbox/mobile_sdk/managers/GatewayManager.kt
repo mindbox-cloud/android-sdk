@@ -627,8 +627,8 @@ internal class GatewayManager(
                 val request = WebViewContentRequest(
                     url = contentUrl,
                     shouldCache = shouldCache,
-                    listener = { response -> continuation.resume(response) },
-                    errorListener = { error -> continuation.resumeWithException(error) },
+                    listener = { response -> if (continuation.isActive) continuation.resume(response) },
+                    errorListener = { error -> if (continuation.isActive) continuation.resumeWithException(error) },
                 )
                 continuation.invokeOnCancellation { request.cancel() }
                 mindboxServiceGenerator.addToRequestQueue(request)
