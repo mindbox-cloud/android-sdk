@@ -14,6 +14,9 @@ import cloud.mindbox.mobile_sdk.embedded.EmbeddedBlockState
 import cloud.mindbox.mobile_sdk.embedded.EmbeddedBlockStopwatch
 import cloud.mindbox.mobile_sdk.findActivity
 import cloud.mindbox.mobile_sdk.gatedTags
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
+import cloud.mindbox.mobile_sdk.inapp.domain.models.showWarnings
 import cloud.mindbox.mobile_sdk.models.PlaceKey
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
@@ -54,6 +57,7 @@ import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.models.SessionEpoch
 import cloud.mindbox.mobile_sdk.models.getShortUserAgent
 import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
 import cloud.mindbox.mobile_sdk.utils.Constants
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatchingSuspending
 import cloud.mindbox.mobile_sdk.inapp.domain.extensions.sendBlockFailureWithContext
@@ -104,6 +108,8 @@ internal class EmbeddedBlockWebViewHolder(
     private val presence = MutableStateFlow(false)
 
     private val isActive: Boolean get() = presence.value
+
+    @Volatile private var warnings: List<InAppShowWarning> = layer.showWarnings
 
     @Volatile private var isReleased = false
 
@@ -253,9 +259,10 @@ internal class EmbeddedBlockWebViewHolder(
         webViewController = null
     }
 
-    override fun refreshMetricsSnapshot(frequency: Frequency, tags: Map<String, String>?) {
-        this.frequency = frequency
-        this.tags = tags
+    override fun refreshMetricsSnapshot(content: InAppType.Embedded) {
+        frequency = content.frequency
+        tags = content.tags
+        warnings = content.showWarnings()
     }
 
     @MainThread
@@ -608,14 +615,14 @@ internal class EmbeddedBlockWebViewHolder(
         val timeToDisplay = renderedTimeToDisplay ?: currentTimeToDisplay
         mindboxLogI("[EmbeddedBlock] Block '$placeSystemName': in-app $inAppId is shown in session ${sessionEpoch.number}, timeToDisplay=${timeToDisplay.interval} ms")
         val shownFrequency = frequency
-        val shownTags = gatedTags()
+        val show = InAppShowData(inAppId, timeToDisplay, gatedTags(), warnings)
         Mindbox.mindboxScope.launch {
             loggingRunCatchingSuspending {
                 if (inAppInteractor.returnCheckPending.value) {
                     inAppInteractor.awaitReturnChecked()
                     if (!isShowStillDue(sessionEpoch, previouslyAccounted)) return@loggingRunCatchingSuspending
                 }
-                inAppInteractor.recordBlockShow(placeSystemName, inAppId, shownFrequency, timeToDisplay, shownTags, sessionEpoch)
+                inAppInteractor.recordBlockShow(placeSystemName, show, shownFrequency, sessionEpoch)
             }
         }.invokeOnCompletion { cause ->
             if (cause !is CancellationException) return@invokeOnCompletion

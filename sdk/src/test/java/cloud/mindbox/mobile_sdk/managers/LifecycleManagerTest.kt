@@ -439,6 +439,25 @@ internal class LifecycleManagerTest {
     }
 
     @Test
+    fun `only the app going to the background counts as a background entry, not a paused screen`() {
+        val manager = createManager()
+        val activity = buildActivityA()
+        manager.onActivityResumed(activity)
+
+        manager.onActivityPaused(activity)
+        assertEquals(0, manager.backgroundEntryCount.value)
+
+        manager.onStateChanged(mockOwner(), Lifecycle.Event.ON_STOP)
+        assertEquals(1, manager.backgroundEntryCount.value)
+
+        manager.onStateChanged(mockOwner(), Lifecycle.Event.ON_START)
+        assertEquals(1, manager.backgroundEntryCount.value)
+
+        manager.onStateChanged(mockOwner(), Lifecycle.Event.ON_STOP)
+        assertEquals(2, manager.backgroundEntryCount.value)
+    }
+
+    @Test
     fun `the app is in the foreground besides a screen while that screen is resumed or another of its screens is started`() {
         val manager = createManager()
         val host = buildActivityA()

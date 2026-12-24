@@ -2,6 +2,7 @@ package cloud.mindbox.mobile_sdk.inapp.domain
 
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.EmbeddedResolveOutcome
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.PlaceShowReservation
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.models.PlaceKey
 import org.junit.Assert.assertSame
@@ -68,6 +69,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppToShow
 import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
+import cloud.mindbox.mobile_sdk.inapp.domain.models.showWarnings
 import com.google.gson.JsonElement
 import com.google.gson.JsonPrimitive
 
@@ -105,6 +109,7 @@ class EmbeddedResolveInteractorTest {
 
     private val dynamicParamsLoader: DynamicParamsLoader = mockk()
 
+    private val ticketTimeout = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT))
     private val personalParams: Map<String, JsonElement> = mapOf("html" to JsonPrimitive("<b>Hello, Anna</b>"))
 
     private lateinit var frequencyManager: InAppFrequencyManagerImpl
@@ -762,6 +767,29 @@ class EmbeddedResolveInteractorTest {
     }
 
     @Test
+    fun `the warnings of the load go with the in-app of a place and with a requested one`() = runTest {
+        givenConfig(personalizedEmbeddedInApp(id = "dynamic", isPriority = true))
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.Loaded(personalParams, ticketTimeout)
+
+        val content = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)).variantOrNull()
+        val prepared = interactor.withDynamicParams(requestedPersonalizedInApp(), tags = null)
+
+        assertEquals(ticketTimeout, content?.showWarnings())
+        assertEquals(ticketTimeout, prepared?.variant?.showWarnings())
+    }
+
+    @Test
+    fun `a place that falls back to an in-app without a strategy carries no warnings`() = runTest {
+        givenConfig(personalizedEmbeddedInApp(id = "dynamic", isPriority = true), embeddedInApp(id = "plain"))
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.Failed("statusCode=400", isNetworkError = true)
+
+        val content = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)).variantOrNull()
+
+        assertEquals("plain", content?.inAppId)
+        assertEquals(emptyList<InAppShowWarning>(), content?.showWarnings())
+    }
+
+    @Test
     fun `withDynamicParams drops a requested in-app that got no data and sends its failure at once`() = runTest {
         val requested = requestedPersonalizedInApp()
         val tags = mapOf("campaign" to "spring")
@@ -895,23 +923,46 @@ class EmbeddedResolveInteractorTest {
         verify(exactly = 0) { inAppProcessingManager.sendTargetedInApp(any()) }
     }
 
+    private fun show(
+        inAppId: String,
+        timeToDisplay: Milliseconds = Milliseconds(1_000L),
+        tags: Map<String, String>? = null,
+        warnings: List<InAppShowWarning> = emptyList(),
+    ): InAppShowData = InAppShowData(inAppId, timeToDisplay, tags, warnings)
+
     @Test
     fun `saveShownInApp sends the Inapp Show and writes the counters`() {
         every { inAppRepository.getCurrentSessionInApps() } returns listOf(modalInApp(id = "modal-1"))
 
-        interactor.saveShownInApp("modal-1", now.ms, "0:0:1", null)
+        interactor.saveShownInApp(show("modal-1"), now.ms)
 
-        verify { inAppRepository.sendInAppShown("modal-1", "0:0:1", null) }
+        verify { inAppRepository.sendInAppShown(show("modal-1")) }
         verify { showBudgetManager.commit(ShowBudgetOwner.Overlay("modal-1"), "modal-1", modalInApp(id = "modal-1").frequency, now) }
+    }
+
+    @Test
+    fun `both kinds of shows send their warnings with the Inapp Show`() {
+        every { inAppRepository.getCurrentSessionInApps() } returns listOf(modalInApp(id = "modal-1"))
+
+        interactor.saveShownInApp(show("modal-1", warnings = ticketTimeout), now.ms)
+        interactor.recordBlockShow(
+            place,
+            show("embedded-id", Milliseconds(1_500L), warnings = ticketTimeout),
+            InAppStub.getInApp().frequency,
+            SessionEpoch(0L),
+        )
+
+        verify(exactly = 1) { inAppRepository.sendInAppShown(show("modal-1", warnings = ticketTimeout)) }
+        verify(exactly = 1) { inAppRepository.sendInAppShown(show("embedded-id", Milliseconds(1_500L), warnings = ticketTimeout)) }
     }
 
     @Test
     fun `saveShownInApp gives the hold back when the in-app left the session config`() {
         every { inAppRepository.getCurrentSessionInApps() } returns emptyList()
 
-        interactor.saveShownInApp("gone", now.ms, "0:0:1", null)
+        interactor.saveShownInApp(show("gone"), now.ms)
 
-        verify { inAppRepository.sendInAppShown("gone", "0:0:1", null) }
+        verify { inAppRepository.sendInAppShown(show("gone")) }
         verify { showBudgetManager.release(ShowBudgetOwner.Overlay("gone")) }
         verify(exactly = 0) { showBudgetManager.commit(any(), any(), any(), any()) }
     }
@@ -922,9 +973,9 @@ class EmbeddedResolveInteractorTest {
             modalInApp(id = "modal-1").copy(frequency = Frequency(Frequency.Delay.Unlimited))
         )
 
-        interactor.saveShownInApp("modal-1", now.ms, "0:0:1", null)
+        interactor.saveShownInApp(show("modal-1"), now.ms)
 
-        verify { inAppRepository.sendInAppShown("modal-1", "0:0:1", null) }
+        verify { inAppRepository.sendInAppShown(show("modal-1")) }
         verify { showBudgetManager.commit(ShowBudgetOwner.Overlay("modal-1"), "modal-1", Frequency(Frequency.Delay.Unlimited), now) }
     }
 
@@ -963,32 +1014,32 @@ class EmbeddedResolveInteractorTest {
 
     @Test
     fun `recordBlockShow sends the Inapp Show, counts the show and moves the cooldown`() {
-        interactor.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(1_500L), mapOf("a" to "b"), SessionEpoch(0L))
+        interactor.recordBlockShow(place, show("embedded-id", Milliseconds(1_500L), tags = mapOf("a" to "b")), InAppStub.getInApp().frequency, SessionEpoch(0L))
 
-        verify { inAppRepository.sendInAppShown("embedded-id", "00:00:01.5000000", mapOf("a" to "b")) }
+        verify { inAppRepository.sendInAppShown(show("embedded-id", Milliseconds(1_500L), tags = mapOf("a" to "b"))) }
         verify { showBudgetManager.commit(ShowBudgetOwner.Place(place), "embedded-id", InAppStub.getInApp().frequency, now) }
     }
 
     @Test
     fun `recordBlockShow stays silent while the place slot holds the same content and speaks again on a change, 1 to 2 to 1`() {
-        interactor.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(1_000L), null, SessionEpoch(0L))
-        interactor.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(1_000L), null, SessionEpoch(0L))
+        interactor.recordBlockShow(place, show("embedded-id"), InAppStub.getInApp().frequency, SessionEpoch(0L))
+        interactor.recordBlockShow(place, show("embedded-id"), InAppStub.getInApp().frequency, SessionEpoch(0L))
 
-        verify(exactly = 1) { inAppRepository.sendInAppShown(any(), any(), any()) }
+        verify(exactly = 1) { inAppRepository.sendInAppShown(any()) }
         verify(exactly = 1) { showBudgetManager.commit(any(), any(), any(), any()) }
         verify(exactly = 0) { showBudgetManager.release(any()) }
 
-        interactor.recordBlockShow(place, "embedded-2", InAppStub.getInApp().frequency, Milliseconds(1_000L), null, SessionEpoch(0L))
-        interactor.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(1_000L), null, SessionEpoch(0L))
+        interactor.recordBlockShow(place, show("embedded-2"), InAppStub.getInApp().frequency, SessionEpoch(0L))
+        interactor.recordBlockShow(place, show("embedded-id"), InAppStub.getInApp().frequency, SessionEpoch(0L))
 
-        verify(exactly = 3) { inAppRepository.sendInAppShown(any(), any(), any()) }
+        verify(exactly = 3) { inAppRepository.sendInAppShown(any()) }
     }
 
     @Test
     fun `recordBlockShow sends the Inapp Show for an unlimited block that writes no counters`() {
-        interactor.recordBlockShow(place, "embedded-id", Frequency(Frequency.Delay.Unlimited), Milliseconds(0L), null, SessionEpoch(0L))
+        interactor.recordBlockShow(place, show("embedded-id", Milliseconds(0L)), Frequency(Frequency.Delay.Unlimited), SessionEpoch(0L))
 
-        verify { inAppRepository.sendInAppShown(any(), any(), any()) }
+        verify { inAppRepository.sendInAppShown(any()) }
         verify { showBudgetManager.commit(ShowBudgetOwner.Place(place), "embedded-id", Frequency(Frequency.Delay.Unlimited), now) }
     }
 
@@ -996,9 +1047,9 @@ class EmbeddedResolveInteractorTest {
     fun `recordBlockShow needs no config - the snapshot carries everything`() {
         coEvery { mobileConfigRepository.getInAppsSection() } returns emptyList()
 
-        interactor.recordBlockShow(place, "gone-from-config", InAppStub.getInApp().frequency, Milliseconds(0L), null, SessionEpoch(0L))
+        interactor.recordBlockShow(place, show("gone-from-config", Milliseconds(0L)), InAppStub.getInApp().frequency, SessionEpoch(0L))
 
-        verify(exactly = 1) { inAppRepository.sendInAppShown("gone-from-config", any(), any()) }
+        verify(exactly = 1) { inAppRepository.sendInAppShown(match { show -> show.inAppId == "gone-from-config" }) }
     }
 
     @Test
@@ -1341,8 +1392,8 @@ class EmbeddedResolveInteractorTest {
 
     @Test
     fun `recordBlockShow answers whether the show went out`() {
-        val first = interactor.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(1_000L), null, SessionEpoch(0L))
-        val repeated = interactor.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(1_000L), null, SessionEpoch(0L))
+        val first = interactor.recordBlockShow(place, show("embedded-id"), InAppStub.getInApp().frequency, SessionEpoch(0L))
+        val repeated = interactor.recordBlockShow(place, show("embedded-id"), InAppStub.getInApp().frequency, SessionEpoch(0L))
 
         assertTrue(first)
         assertFalse(repeated)
@@ -1352,13 +1403,13 @@ class EmbeddedResolveInteractorTest {
     fun `recordBlockShow of a session that has ended writes nothing, counts nothing and sends no show`() {
         every { sessionStorageManager.sessionEpoch } returns SessionEpoch(1L)
 
-        val isSent = interactor.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(1_000L), null, SessionEpoch(0L))
+        val isSent = interactor.recordBlockShow(place, show("embedded-id"), InAppStub.getInApp().frequency, SessionEpoch(0L))
 
         assertFalse(isSent)
         assertNull(sessionState.embeddedLastShownByPlace[place])
         verify(exactly = 0) { showBudgetManager.commit(any(), any(), any(), any()) }
         verify(exactly = 0) { showBudgetManager.release(any()) }
-        verify(exactly = 0) { inAppRepository.sendInAppShown(any(), any(), any()) }
+        verify(exactly = 0) { inAppRepository.sendInAppShown(any()) }
     }
 
     @Test
@@ -1366,14 +1417,14 @@ class EmbeddedResolveInteractorTest {
         val storage = SessionStorageManager(timeProvider)
         val interactorOverRealSession = interactorOver(storage)
         val counting = InAppStub.getInApp().frequency
-        interactorOverRealSession.recordBlockShow(place, "embedded-id", counting, Milliseconds(1_000L), null, SessionEpoch(0L))
+        interactorOverRealSession.recordBlockShow(place, show("embedded-id"), counting, SessionEpoch(0L))
         storage.clearSessionData()
 
-        val isSent = interactorOverRealSession.recordBlockShow(place, "embedded-id", counting, Milliseconds(1_000L), null, SessionEpoch(1L))
+        val isSent = interactorOverRealSession.recordBlockShow(place, show("embedded-id"), counting, SessionEpoch(1L))
 
         assertTrue(isSent)
         verify(exactly = 2) { showBudgetManager.commit(ShowBudgetOwner.Place(place), "embedded-id", counting, now) }
-        verify(exactly = 2) { inAppRepository.sendInAppShown("embedded-id", any(), any()) }
+        verify(exactly = 2) { inAppRepository.sendInAppShown(match { show -> show.inAppId == "embedded-id" }) }
     }
 
     @Test
@@ -1432,7 +1483,7 @@ class EmbeddedResolveInteractorTest {
         }
         val workers = Executors.newFixedThreadPool(2)
         val record = workers.submit<Boolean> {
-            interactorOverRealSession.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(0L), null, SessionEpoch(0L))
+            interactorOverRealSession.recordBlockShow(place, show("embedded-id", Milliseconds(0L)), InAppStub.getInApp().frequency, SessionEpoch(0L))
         }
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         val reset = workers.submit { storage.clearSessionData() }
@@ -1482,7 +1533,7 @@ class EmbeddedResolveInteractorTest {
     private fun recordShowOnceTheLockIsFree(storage: SessionStorageManager, sessionChange: () -> Unit): Boolean {
         val interactorOverRealSession = interactorOver(storage)
         return onceTheLockIsFree(storage, sessionChange) {
-            interactorOverRealSession.recordBlockShow(place, "embedded-id", InAppStub.getInApp().frequency, Milliseconds(0L), null, SessionEpoch(0L))
+            interactorOverRealSession.recordBlockShow(place, show("embedded-id", Milliseconds(0L)), InAppStub.getInApp().frequency, SessionEpoch(0L))
         }
     }
 
@@ -1499,7 +1550,7 @@ class EmbeddedResolveInteractorTest {
         assertFalse(isSent)
         assertTrue(storage.state.embeddedLastShownByPlace.isEmpty())
         verify(exactly = 0) { showBudgetManager.commit(any(), any(), any(), any()) }
-        verify(exactly = 0) { inAppRepository.sendInAppShown(any(), any(), any()) }
+        verify(exactly = 0) { inAppRepository.sendInAppShown(any()) }
     }
 
     @Test
@@ -1511,7 +1562,7 @@ class EmbeddedResolveInteractorTest {
         assertFalse(isSent)
         assertTrue(storage.state.embeddedLastShownByPlace.isEmpty())
         verify(exactly = 0) { showBudgetManager.commit(any(), any(), any(), any()) }
-        verify(exactly = 0) { inAppRepository.sendInAppShown(any(), any(), any()) }
+        verify(exactly = 0) { inAppRepository.sendInAppShown(any()) }
     }
 
     @Test

@@ -1,5 +1,9 @@
 package cloud.mindbox.mobile_sdk.inapp.data.repositories
 
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
+import cloud.mindbox.mobile_sdk.models.Milliseconds
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
 import android.content.Context
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionState
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
@@ -125,12 +129,18 @@ class InAppRepositoryTest {
         verify { MindboxPreferences.shownInApps = serializedData }
     }
 
+    private val show = InAppShowData(
+        inAppId = "testInAppId",
+        timeToDisplay = Milliseconds(225L),
+        tags = null,
+        warnings = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT)),
+    )
+
     @Test
     fun `send in app shown success`() {
-        val testInAppId = "testInAppId"
         val serializedString = "serializedString"
-        every { inAppSerializationManager.serializeToInAppShownActionString(any(), any(), any()) } returns serializedString
-        inAppRepository.sendInAppShown(testInAppId, "0:00:00:00.2250000", null)
+        every { inAppSerializationManager.serializeToInAppShownActionString(show) } returns serializedString
+        inAppRepository.sendInAppShown(show)
         verify(exactly = 1) {
             MindboxEventManager.inAppShown(context, serializedString)
         }
@@ -138,10 +148,9 @@ class InAppRepositoryTest {
 
     @Test
     fun `send in app shown empty string`() {
-        val testInAppId = "testInAppId"
         val serializedString = ""
-        every { inAppSerializationManager.serializeToInAppShownActionString(any(), any(), any()) } returns serializedString
-        inAppRepository.sendInAppShown(testInAppId, "0:00:00:00.2250000", null)
+        every { inAppSerializationManager.serializeToInAppShownActionString(show) } returns serializedString
+        inAppRepository.sendInAppShown(show)
         verify(exactly = 0) {
             MindboxEventManager.inAppShown(context, serializedString)
         }

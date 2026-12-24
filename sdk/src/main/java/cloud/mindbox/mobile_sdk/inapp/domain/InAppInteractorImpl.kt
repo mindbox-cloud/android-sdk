@@ -23,6 +23,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.InAppReposi
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.MobileConfigRepository
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.gatedTags
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
@@ -33,7 +34,6 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.withDynamicParams
 import cloud.mindbox.mobile_sdk.inapp.domain.models.withVariant
 import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
 import cloud.mindbox.mobile_sdk.logger.MindboxLog
-import cloud.mindbox.mobile_sdk.millisToTimeSpan
 import cloud.mindbox.mobile_sdk.models.ConfigVersion
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.logger.mindboxLogD
@@ -243,7 +243,7 @@ internal class InAppInteractorImpl(
             val variant = candidate.embeddedVariantFor(place) ?: continue
             val strategy = variant.dynamicParamsStrategy() ?: return PlaceChoice(candidate, variant, dataFailures)
             when (val result = dynamicParamsLoader.load(strategy)) {
-                is DynamicParamsResult.Loaded -> return PlaceChoice(candidate, variant.withDynamicParams(result.params), dataFailures)
+                is DynamicParamsResult.Loaded -> return PlaceChoice(candidate, variant.withDynamicParams(result), dataFailures)
                 is DynamicParamsResult.Failed -> {
                     logI("Place '$place': in-app ${candidate.id} got no data, trying the next candidate: ${result.description}")
                     dataFailures.add(candidate to result)
@@ -371,7 +371,7 @@ internal class InAppInteractorImpl(
         val strategy = variant.dynamicParamsStrategy() ?: return inAppToShow
         return when (val result = dynamicParamsLoader.load(strategy)) {
             is DynamicParamsResult.Loaded -> {
-                val loaded = variant.withDynamicParams(result.params)
+                val loaded = variant.withDynamicParams(result)
                 InAppToShow(inApp.withVariant(variant, loaded), loaded)
             }
             is DynamicParamsResult.Failed -> {
@@ -495,12 +495,11 @@ internal class InAppInteractorImpl(
 
     override fun recordBlockShow(
         placeSystemName: PlaceKey,
-        inAppId: String,
+        show: InAppShowData,
         frequency: Frequency,
-        timeToDisplay: Milliseconds,
-        tags: Map<String, String>?,
         sessionEpoch: SessionEpoch,
     ): Boolean {
+        val inAppId = show.inAppId
         val isNewShow = withinLiveSession(sessionEpoch) { state ->
             if (state.embeddedLastShownByPlace.put(placeSystemName, inAppId) == inAppId) {
                 logI("Place '$placeSystemName': the block re-drew in-app $inAppId it already showed, nothing to report")
@@ -513,7 +512,7 @@ internal class InAppInteractorImpl(
             false
         }
         if (!isNewShow) return false
-        inAppRepository.sendInAppShown(inAppId, timeToDisplay.interval.millisToTimeSpan(), tags)
+        inAppRepository.sendInAppShown(show)
         return true
     }
 
@@ -522,13 +521,9 @@ internal class InAppInteractorImpl(
             if (isLiveSession(sessionEpoch)) action(sessionStorageManager.state) else null
         }
 
-    override fun saveShownInApp(
-        id: String,
-        timeStamp: Long,
-        timeToDisplay: String,
-        tags: Map<String, String>?
-    ) {
-        inAppRepository.sendInAppShown(id, timeToDisplay, tags)
+    override fun saveShownInApp(show: InAppShowData, timeStamp: Long) {
+        val id = show.inAppId
+        inAppRepository.sendInAppShown(show)
         val inApp = inAppRepository.getCurrentSessionInApps().firstOrNull { it.id == id }
             ?: run {
                 logI("No in-app with id $id in the current session to count a show for")

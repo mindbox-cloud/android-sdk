@@ -2,10 +2,13 @@ package cloud.mindbox.mobile_sdk.inapp.domain
 
 import com.google.gson.JsonNull
 import cloud.mindbox.mobile_sdk.authentication.TicketManager
+import cloud.mindbox.mobile_sdk.authentication.TicketResult
 import cloud.mindbox.mobile_sdk.managers.GatewayManager
 import cloud.mindbox.mobile_sdk.models.Configuration
 import cloud.mindbox.mobile_sdk.models.InAppStub
 import cloud.mindbox.mobile_sdk.models.Milliseconds
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
 import com.android.volley.NetworkResponse
 import com.android.volley.ServerError
 import com.google.gson.JsonParser
@@ -26,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.SocketTimeoutException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class DynamicParamsLoaderTest {
@@ -60,7 +64,7 @@ internal class DynamicParamsLoaderTest {
 
     @Test
     fun `the ticket goes into customer of a copy of the body and the answer gives the params by their paths`() = runTest {
-        coEvery { ticketManager.requestTicket(Milliseconds(2_000L)) } returns "ticket-value"
+        coEvery { ticketManager.requestTicket(Milliseconds(2_000L)) } returns TicketResult.Received("ticket-value")
         givenAnswer(rendered)
 
         val result = loader.load(strategy)
@@ -193,7 +197,7 @@ internal class DynamicParamsLoaderTest {
         val withCustomer = strategy.copy(
             body = JsonParser.parseString("""{"revisionId":"revision-id","customer":{"ids":{"websiteId":"1"}}}""").asJsonObject
         )
-        coEvery { ticketManager.requestTicket(any()) } returns "ticket-value"
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.Received("ticket-value")
         givenAnswer(rendered)
 
         loader.load(withCustomer)
@@ -206,7 +210,7 @@ internal class DynamicParamsLoaderTest {
 
     @Test
     fun `without a ticket the operation is called with the body as it is in the config`() = runTest {
-        coEvery { ticketManager.requestTicket(any()) } returns null
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.NoTicket
         givenAnswer(rendered)
 
         val result = loader.load(strategy)
@@ -231,7 +235,7 @@ internal class DynamicParamsLoaderTest {
         val order = mutableListOf<String>()
         coEvery { ticketManager.requestTicket(any()) } coAnswers {
             order += "ticket"
-            null
+            TicketResult.NoTicket
         }
         coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } coAnswers {
             order += "operation"
@@ -245,7 +249,7 @@ internal class DynamicParamsLoaderTest {
 
     @Test
     fun `an answer that cannot be shown fails the load and names why without quoting the body of the answer`() = runTest {
-        coEvery { ticketManager.requestTicket(any()) } returns null
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.NoTicket
         val cases = mapOf(
             """{"status":"ValidationError","templatePersonalization":{"status":"Rendered","html":"<p>personal</p>"}}""" to
                 "Operation Template.Personalize answered with status ValidationError",
@@ -276,7 +280,7 @@ internal class DynamicParamsLoaderTest {
 
     @Test
     fun `a network error fails the load with the status code and without the answer body`() = runTest {
-        coEvery { ticketManager.requestTicket(any()) } returns null
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.NoTicket
         val error = ServerError(NetworkResponse(500, """{"errorMessage":"personal details"}""".toByteArray(), false, 10L, emptyList()))
         coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } throws error
 
@@ -287,7 +291,7 @@ internal class DynamicParamsLoaderTest {
 
     @Test
     fun `an operation that does not answer within the limit fails the load`() = runTest {
-        coEvery { ticketManager.requestTicket(any()) } returns null
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.NoTicket
         coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } coAnswers { awaitCancellation() }
 
         val result = async { loader.load(strategy) }
@@ -304,7 +308,7 @@ internal class DynamicParamsLoaderTest {
     fun `the ticket request does not count toward the operation limit`() = runTest {
         coEvery { ticketManager.requestTicket(any()) } coAnswers {
             delay(60_000L)
-            "ticket-value"
+            TicketResult.Received("ticket-value")
         }
         coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } coAnswers {
             delay(2_500L)
@@ -321,7 +325,7 @@ internal class DynamicParamsLoaderTest {
     fun `the operation limit starts after the ticket request`() = runTest {
         coEvery { ticketManager.requestTicket(any()) } coAnswers {
             delay(2_000L)
-            null
+            TicketResult.NoTicket
         }
         coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } coAnswers { awaitCancellation() }
 
@@ -337,7 +341,7 @@ internal class DynamicParamsLoaderTest {
 
     @Test
     fun `a crash inside the load fails it as an internal error`() = runTest {
-        coEvery { ticketManager.requestTicket(any()) } returns null
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.NoTicket
         coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } throws IllegalStateException("boom")
 
         val result = loader.load(strategy)
@@ -351,7 +355,7 @@ internal class DynamicParamsLoaderTest {
     @Test
     fun `a cancelled load cancels the operation and gives no result`() = runTest {
         var isOperationCancelled = false
-        coEvery { ticketManager.requestTicket(any()) } returns null
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.NoTicket
         coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } coAnswers {
             try {
                 awaitCancellation()
@@ -371,7 +375,7 @@ internal class DynamicParamsLoaderTest {
 
     @Test
     fun `a success condition that expects null is met by a missing or null value`() = runTest {
-        coEvery { ticketManager.requestTicket(any()) } returns null
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.NoTicket
         val expectsNoError = strategy.copy(
             successCondition = strategy.successCondition + ("templatePersonalization.error" to JsonNull.INSTANCE),
         )
@@ -391,6 +395,73 @@ internal class DynamicParamsLoaderTest {
                 isNetworkError = false,
             ),
             loader.load(expectsNoError),
+        )
+    }
+
+    @Test
+    fun `a failed ticket provider warns with the class name of its error and without the message`() = runTest {
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.ProviderFailed(SocketTimeoutException("user@example.com timed out"))
+        givenAnswer(rendered)
+
+        val result = loader.load(strategy)
+
+        assertEquals(
+            DynamicParamsResult.Loaded(
+                params = mapOf("html" to JsonPrimitive("<p>personal</p>")),
+                warnings = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_FAILED, "java.net.SocketTimeoutException")),
+            ),
+            result,
+        )
+        assertEquals(strategy.body, JsonParser.parseString(sentBody.captured))
+    }
+
+    @Test
+    fun `an anonymous error of the ticket provider still has a class name to warn with`() = runTest {
+        val anonymous = object : RuntimeException() {}
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.ProviderFailed(anonymous)
+        givenAnswer(rendered)
+
+        val warning = (loader.load(strategy) as DynamicParamsResult.Loaded).warnings.single()
+
+        assertEquals(anonymous.javaClass.name, warning.details)
+        assertTrue(warning.details!!.isNotEmpty())
+    }
+
+    @Test
+    fun `a ticket provider that did not answer in time warns without details`() = runTest {
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.Timeout
+        givenAnswer(rendered)
+
+        val result = loader.load(strategy) as DynamicParamsResult.Loaded
+
+        assertEquals(listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT, details = null)), result.warnings)
+        assertEquals(strategy.body, JsonParser.parseString(sentBody.captured))
+    }
+
+    @Test
+    fun `a received ticket, no ticket and a strategy without a ticket give no warnings`() = runTest {
+        givenAnswer(rendered)
+        givenFile(file)
+        listOf(TicketResult.Received("ticket-value"), TicketResult.NoTicket).forEach { ticketResult ->
+            coEvery { ticketManager.requestTicket(any()) } returns ticketResult
+
+            assertEquals(emptyList<InAppShowWarning>(), (loader.load(strategy) as DynamicParamsResult.Loaded).warnings)
+        }
+
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.Timeout
+
+        assertEquals(emptyList<InAppShowWarning>(), (loader.load(strategy.copy(withTicket = false)) as DynamicParamsResult.Loaded).warnings)
+        assertEquals(emptyList<InAppShowWarning>(), (loader.load(urlStrategy) as DynamicParamsResult.Loaded).warnings)
+    }
+
+    @Test
+    fun `an operation refused after a failed ticket provider fails the load as any other refusal`() = runTest {
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.Timeout
+        givenAnswer("""{"status":"ValidationError"}""")
+
+        assertEquals(
+            DynamicParamsResult.Failed("Operation Template.Personalize answered with status ValidationError", isNetworkError = false),
+            loader.load(strategy),
         )
     }
 }

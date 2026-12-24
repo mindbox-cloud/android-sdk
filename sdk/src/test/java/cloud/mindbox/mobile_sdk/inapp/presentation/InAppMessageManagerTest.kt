@@ -1,5 +1,9 @@
 package cloud.mindbox.mobile_sdk.inapp.presentation
 
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
+import cloud.mindbox.mobile_sdk.inapp.domain.models.Form
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.ShowReservationOutcome
 import android.util.Log
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
@@ -525,7 +529,7 @@ internal class InAppMessageManagerTest {
         val variant = inApp.form.variants.first()
         coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns InAppToShow(inApp, variant)
         every { timeProvider.currentTimestamp() } returns Timestamp(100L)
-        every { inAppMessageInteractor.saveShownInApp(any(), any(), any(), any()) } just runs
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
         every { inAppMessageInteractor.saveInAppDismissTime(any(), any()) } just runs
         every { inAppMessageInteractor.sendInAppClicked(any(), any()) } just runs
         val callbacks = slot<InAppActionCallbacks>()
@@ -537,7 +541,12 @@ internal class InAppMessageManagerTest {
         advanceUntilIdle()
 
         callbacks.captured.onInAppShown.onShown()
-        verify(exactly = 1) { inAppMessageInteractor.saveShownInApp(variant.inAppId, 100L, any(), null) }
+        verify(exactly = 1) {
+            inAppMessageInteractor.saveShownInApp(
+                match { show -> show.inAppId == variant.inAppId && show.tags == null && show.warnings.isEmpty() },
+                100L,
+            )
+        }
         callbacks.captured.onInAppDismiss.onDismiss()
         verify(exactly = 1) { inAppMessageInteractor.saveInAppDismissTime(inApp, Timestamp(100L)) }
         callbacks.captured.onInAppClick.onClick()
@@ -599,7 +608,7 @@ internal class InAppMessageManagerTest {
         val variant = inApp.form.variants.first()
         coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns InAppToShow(inApp, variant)
         every { timeProvider.currentTimestamp() } returns Timestamp(100L)
-        every { inAppMessageInteractor.saveShownInApp(any(), any(), any(), any()) } just runs
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
         every { inAppMessageInteractor.saveInAppDismissTime(any(), any()) } just runs
         val callbacks = slot<InAppActionCallbacks>()
         every {
@@ -616,6 +625,44 @@ internal class InAppMessageManagerTest {
 
         callbacks.captured.onInAppDismiss.onDismiss()
         assertEquals(listOf(ShowInAppOutcome.Shown), outcomes)
+    }
+
+    @Test
+    fun `showInAppById sends the warnings of the data the in-app is shown with`() = runTest {
+        val variant = variantWithWarnings()
+        val inApp = InAppStub.getInApp().copy(id = "tap-id", form = Form(variants = listOf(variant)))
+        val requested = InAppToShow(inApp, variant)
+        coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns requested
+        coEvery { inAppMessageInteractor.withDynamicParams(any(), any()) } returns requested
+        every { timeProvider.currentTimestamp() } returns Timestamp(100L)
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
+        val callbacks = slot<InAppActionCallbacks>()
+        every {
+            inAppMessageViewDisplayer.showInAppMessageNow(any(), capture(callbacks), any(), any(), any())
+        } just runs
+
+        createManager().showInAppById("tap-id", emptyMap(), requesterIsActive = { true }) {}
+        advanceUntilIdle()
+        callbacks.captured.onInAppShown.onShown()
+
+        verify(exactly = 1) { inAppMessageInteractor.saveShownInApp(match { show -> show.inAppId == variant.inAppId && show.warnings == ticketTimeout }, 100L) }
+    }
+
+    @Test
+    fun `an in-app shown by its event sends the warnings of the data it is shown with`() = runTest {
+        val variant = variantWithWarnings()
+        val inApp = InAppStub.getInApp().copy(form = Form(variants = listOf(variant)))
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
+
+        managerWithCapturedCallbacks(inApp)().onInAppShown.onShown()
+
+        verify(exactly = 1) { inAppMessageInteractor.saveShownInApp(match { show -> show.inAppId == variant.inAppId && show.warnings == ticketTimeout }, any()) }
+    }
+
+    private val ticketTimeout = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT))
+
+    private fun variantWithWarnings(): InAppType.WebView = InAppStub.getWebView().let { webView ->
+        webView.copy(layers = webView.layers.map { layer -> (layer as Layer.WebViewLayer).copy(showWarnings = ticketTimeout) })
     }
 
     @Test
@@ -636,7 +683,7 @@ internal class InAppMessageManagerTest {
         val variant = inApp.form.variants.first()
         coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns InAppToShow(inApp, variant)
         every { timeProvider.currentTimestamp() } returns Timestamp(100L)
-        every { inAppMessageInteractor.saveShownInApp(any(), any(), any(), any()) } just runs
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
         val callbacks = slot<InAppActionCallbacks>()
         every {
             inAppMessageViewDisplayer.showInAppMessageNow(any(), capture(callbacks), any(), any(), any())
@@ -682,7 +729,7 @@ internal class InAppMessageManagerTest {
         every { inAppMessageInteractor.reserveOverlayShow(any()) } returns hold
         every { inAppMessageInteractor.releaseOverlayShow(any()) } just runs
         every { inAppMessageInteractor.saveInAppDismissTime(any(), any()) } just runs
-        every { inAppMessageInteractor.saveShownInApp(any(), any(), any(), any()) } just runs
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
         every { timeProvider.currentTimestamp() } returns Timestamp(1_000L)
         every { timeProvider.currentTimeMillis() } returns 1_000L
         every { inAppMessageDelayedManager.inAppToShowFlow } returns inAppToShowFlow
@@ -813,7 +860,7 @@ internal class InAppMessageManagerTest {
         callbacks().onInAppNotShown.onNotShown()
         callbacks().onInAppShown.onShown()
 
-        verify(exactly = 0) { inAppMessageInteractor.saveShownInApp(any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppMessageInteractor.saveShownInApp(any(), any()) }
         verify(exactly = 1) { inAppMessageInteractor.releaseOverlayShow(inApp.id) }
     }
 
@@ -825,7 +872,7 @@ internal class InAppMessageManagerTest {
         callbacks().onInAppShown.onShown()
         callbacks().onInAppShown.onShown()
 
-        verify(exactly = 1) { inAppMessageInteractor.saveShownInApp(any(), any(), any(), any()) }
+        verify(exactly = 1) { inAppMessageInteractor.saveShownInApp(any(), any()) }
     }
 
     @Test
@@ -834,7 +881,7 @@ internal class InAppMessageManagerTest {
         val variant = inApp.form.variants.first()
         coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns InAppToShow(inApp, variant)
         every { timeProvider.currentTimestamp() } returns Timestamp(100L)
-        every { inAppMessageInteractor.saveShownInApp(any(), any(), any(), any()) } just runs
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
         every { inAppMessageInteractor.releaseOverlayShow(any()) } just runs
         val callbacks = slot<InAppActionCallbacks>()
         every {

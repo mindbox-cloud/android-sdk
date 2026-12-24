@@ -6,6 +6,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppSerializat
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.InAppRepository
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
 import cloud.mindbox.mobile_sdk.logger.mindboxLogI
 import cloud.mindbox.mobile_sdk.managers.MindboxEventManager
 import cloud.mindbox.mobile_sdk.models.InAppEventType
@@ -100,8 +101,8 @@ internal class InAppRepositoryImpl(
         mindboxLogI("Increase count of shown inapp per day")
     }
 
-    override fun sendInAppShown(inAppId: String, timeToDisplay: String, tags: Map<String, String>?) {
-        inAppSerializationManager.serializeToInAppShownActionString(inAppId, timeToDisplay, tags).apply {
+    override fun sendInAppShown(show: InAppShowData) {
+        inAppSerializationManager.serializeToInAppShownActionString(show).apply {
             if (isNotBlank()) {
                 MindboxEventManager.inAppShown(
                     context,

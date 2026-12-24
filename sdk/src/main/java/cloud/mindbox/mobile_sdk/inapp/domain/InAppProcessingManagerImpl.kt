@@ -206,7 +206,7 @@ internal class InAppProcessingManagerImpl(
         }
         if (triggerEvent == InAppEventType.AppStartup) releaseClientOperations()
         return when (val result = dynamicParamsLoader.load(strategy)) {
-            is DynamicParamsResult.Loaded -> withVariant(variant, variant.withDynamicParams(result.params))
+            is DynamicParamsResult.Loaded -> withVariant(variant, variant.withDynamicParams(result))
             is DynamicParamsResult.Failed -> {
                 mindboxLogI("Skipping inApp with id = $id: ${result.description}")
                 dataFailuresByInAppId[id] = DataFailure(result.description, tags)

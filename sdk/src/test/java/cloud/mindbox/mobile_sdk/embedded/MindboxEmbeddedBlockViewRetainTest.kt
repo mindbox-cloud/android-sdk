@@ -3,7 +3,6 @@ package cloud.mindbox.mobile_sdk.embedded
 import com.google.gson.JsonElement
 import cloud.mindbox.mobile_sdk.embedded.webview.DataPushOutcome
 import cloud.mindbox.mobile_sdk.embedded.webview.EmbeddedUpdatableContentProvider
-import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import android.app.Activity
 import android.content.Context
@@ -149,7 +148,7 @@ class MindboxEmbeddedBlockViewRetainTest {
 
         override fun setCovered(isCovered: Boolean) = Unit
 
-        override fun refreshMetricsSnapshot(frequency: Frequency, tags: Map<String, String>?) = Unit
+        override fun refreshMetricsSnapshot(content: InAppType.Embedded) = Unit
 
         fun render() {
             hasRenderedLastData = true

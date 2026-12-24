@@ -68,6 +68,7 @@ internal fun DomainModule(
     override val ticketManager: TicketManager by lazy {
         TicketManager(
             resumedActivityState = { LifecycleManager.instance?.hasResumedActivityState },
+            backgroundEntryCount = { LifecycleManager.instance?.backgroundEntryCount },
             scope = { Mindbox.mindboxScope },
         )
     }

@@ -2,7 +2,7 @@ package cloud.mindbox.mobile_sdk.embedded.webview
 
 import androidx.annotation.MainThread
 import cloud.mindbox.mobile_sdk.embedded.EmbeddedContentProvider
-import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.models.SessionEpoch
 import com.google.gson.JsonElement
@@ -58,5 +58,5 @@ internal interface EmbeddedUpdatableContentProvider : EmbeddedContentProvider {
 
     var onRendersNothing: (() -> Unit)?
 
-    fun refreshMetricsSnapshot(frequency: Frequency, tags: Map<String, String>?)
+    fun refreshMetricsSnapshot(content: InAppType.Embedded)
 }
