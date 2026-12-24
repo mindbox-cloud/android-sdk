@@ -145,7 +145,7 @@ class EmbeddedBlockWebViewHolderTest {
                 every { versionName } returns "1.0"
             }
         )
-        coEvery { gatewayManager.fetchWebViewContent(any()) } returns "<html>block</html>"
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } returns "<html>block</html>"
         coEvery { inAppInteractor.awaitReturnChecked() } just runs
         every { inAppInteractor.returnCheckPending } returns MutableStateFlow(false)
 
@@ -301,6 +301,22 @@ class EmbeddedBlockWebViewHolderTest {
     }
 
     @Test
+    fun `the block page is fetched through the cache when the cache toggle is on`() {
+        every { webViewCachePolicy.isCacheEnabled } returns true
+
+        startAndAwaitPageLoad()
+
+        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any(), shouldCache = true) }
+    }
+
+    @Test
+    fun `the block page is fetched past the cache when the cache toggle is off`() {
+        startAndAwaitPageLoad()
+
+        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any(), shouldCache = false) }
+    }
+
+    @Test
     fun `a script error before the page answers reloads the page once with the cache bypassed`() {
         every { webViewCachePolicy.isCacheEnabled } returns true
         startAndAwaitPageLoad()
@@ -312,7 +328,7 @@ class EmbeddedBlockWebViewHolderTest {
         assertNotSame(firstLoad, reload)
         assertEquals("<html>block</html>", reload?.data)
         assertEquals(WebSettings.LOAD_NO_CACHE, webView.settings.cacheMode)
-        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any()) }
+        coVerify(exactly = 1) { gatewayManager.fetchWebViewContent(any(), any()) }
     }
 
     @Test
@@ -1312,7 +1328,7 @@ class EmbeddedBlockWebViewHolderTest {
 
     @Test
     fun `content fetch failure reports Failed`() {
-        coEvery { gatewayManager.fetchWebViewContent(any()) } throws IllegalStateException("network down")
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } throws IllegalStateException("network down")
 
         holder.start()
 
@@ -1372,7 +1388,7 @@ class EmbeddedBlockWebViewHolderTest {
     @Test
     fun `a page whose content fails to load while its block is away holds no live attempt`() {
         val fetched = CompletableDeferred<String>()
-        coEvery { gatewayManager.fetchWebViewContent(any()) } coAnswers { fetched.await() }
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } coAnswers { fetched.await() }
         holder.start()
         holder.pause()
 
@@ -1457,7 +1473,7 @@ class EmbeddedBlockWebViewHolderTest {
     fun `release cancels a content fetch still in flight`() {
         var isFetching = false
         var wasCancelled = false
-        coEvery { gatewayManager.fetchWebViewContent(any()) } coAnswers {
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } coAnswers {
             isFetching = true
             try {
                 kotlinx.coroutines.awaitCancellation()
@@ -1477,7 +1493,7 @@ class EmbeddedBlockWebViewHolderTest {
     fun `a soft re-initialization of the SDK does not cancel a block's page load`() {
         val page = CompletableDeferred<String>()
         var isFetching = false
-        coEvery { gatewayManager.fetchWebViewContent(any()) } coAnswers {
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } coAnswers {
             isFetching = true
             page.await()
         }

@@ -25,6 +25,7 @@ import cloud.mindbox.mobile_sdk.models.Event
 import cloud.mindbox.mobile_sdk.models.IntegrationFrameworkHeader
 import cloud.mindbox.mobile_sdk.models.EventType
 import cloud.mindbox.mobile_sdk.models.Milliseconds
+import cloud.mindbox.mobile_sdk.network.DynamicParamsFileRequest
 import cloud.mindbox.mobile_sdk.network.DynamicParamsOperationRequest
 import cloud.mindbox.mobile_sdk.network.MindboxServiceGenerator
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
@@ -105,6 +106,29 @@ class GatewayManagerTest {
         assertEquals(7_000, request.captured.timeoutMs)
 
         answer.cancel()
+
+        assertTrue(request.captured.isCanceled)
+    }
+
+    @Test
+    fun `a dynamic params file is one request to its url with the given limit and cache mode`() = runTest {
+        val request = slot<DynamicParamsFileRequest>()
+        val file = async(UnconfinedTestDispatcher(testScheduler)) {
+            gatewayManager.fetchDynamicParamsFile(
+                url = "https://inapp.local/revisions/revision-id.json",
+                timeout = Milliseconds(3_000L),
+                shouldCache = true,
+            )
+        }
+
+        verify(exactly = 1) { mockMindboxServiceGenerator.addToRequestQueue(capture(request)) }
+        assertEquals(Request.Method.GET, request.captured.method)
+        assertEquals("https://inapp.local/revisions/revision-id.json", request.captured.url)
+        assertEquals(3_000, request.captured.timeoutMs)
+        assertTrue(request.captured.shouldCache())
+        assertTrue(request.captured.headers.isEmpty())
+
+        file.cancel()
 
         assertTrue(request.captured.isCanceled)
     }
@@ -774,7 +798,7 @@ class GatewayManagerTest {
 
     @Test
     fun `fetchWebViewContent resumes with the page the request answers with`() = runTest {
-        val page = async { gatewayManager.fetchWebViewContent("https://cdn.test/page.html") }
+        val page = async { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) }
         runCurrent()
 
         queuedWebViewContentRequest().answer("<html>page</html>")
@@ -783,8 +807,21 @@ class GatewayManagerTest {
     }
 
     @Test
+    fun `fetchWebViewContent caches the page only when it is asked to`() = runTest {
+        val requests = mutableListOf<Request<*>>()
+        val cached = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = true) }
+        val fresh = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) }
+        runCurrent()
+
+        verify(exactly = 2) { mockMindboxServiceGenerator.addToRequestQueue(capture(requests)) }
+        assertEquals(listOf(true, false), requests.map { request -> request.shouldCache() })
+        cached.cancel()
+        fresh.cancel()
+    }
+
+    @Test
     fun `fetchWebViewContent fails with the request's error`() = runTest {
-        val page = async { runCatching { gatewayManager.fetchWebViewContent("https://cdn.test/page.html") } }
+        val page = async { runCatching { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) } }
         runCurrent()
 
         queuedWebViewContentRequest().deliverError(VolleyError("no network"))
@@ -793,8 +830,32 @@ class GatewayManagerTest {
     }
 
     @Test
+    fun `fetchWebViewContent keeps the first page when a stale cached page is followed by a refreshed one`() = runTest {
+        val page = async { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = true) }
+        runCurrent()
+        val request = queuedWebViewContentRequest()
+
+        request.answer("<html>cached</html>")
+        request.answer("<html>refreshed</html>")
+
+        assertEquals("<html>cached</html>", page.await())
+    }
+
+    @Test
+    fun `fetchWebViewContent keeps the first page when a stale cached page is followed by an error`() = runTest {
+        val page = async { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = true) }
+        runCurrent()
+        val request = queuedWebViewContentRequest()
+
+        request.answer("<html>cached</html>")
+        request.deliverError(VolleyError("no network"))
+
+        assertEquals("<html>cached</html>", page.await())
+    }
+
+    @Test
     fun `fetchWebViewContent cancels its Volley request when the waiting coroutine is cancelled`() = runTest {
-        val job = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html") }
+        val job = launch { gatewayManager.fetchWebViewContent("https://cdn.test/page.html", shouldCache = false) }
         runCurrent()
         job.cancel()
         job.join()

@@ -41,7 +41,7 @@ class MindboxServiceGeneratorTest {
     }
 
     @Test
-    fun `stopped SDK scope cancels queued requests except page loads and push delivery confirmations`() {
+    fun `stopped SDK scope cancels queued requests except page loads, dynamic params files and push delivery confirmations`() {
         val filter = slot<RequestQueue.RequestFilter>()
         val requestQueue = mockk<RequestQueue>(relaxed = true) {
             every { cancelAll(capture(filter)) } just runs
@@ -52,6 +52,8 @@ class MindboxServiceGeneratorTest {
 
         assertFalse(filter.captured.apply(mockk<PushDeliveredRequest>()))
         assertFalse(filter.captured.apply(mockk<WebViewContentRequest>()))
+        assertFalse(filter.captured.apply(mockk<DynamicParamsFileRequest>()))
+        assertTrue(filter.captured.apply(mockk<DynamicParamsOperationRequest>()))
         assertTrue(filter.captured.apply(mockk<MindboxRequest>()))
     }
 }

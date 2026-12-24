@@ -9,12 +9,13 @@ import com.android.volley.toolbox.StringRequest
 
 internal class WebViewContentRequest(
     url: String,
+    shouldCache: Boolean,
     listener: Response.Listener<String>,
     errorListener: Response.ErrorListener,
 ) : StringRequest(Method.GET, url, listener, errorListener) {
 
     init {
-        setShouldCache(false)
+        setShouldCache(shouldCache)
     }
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)

@@ -27,17 +27,28 @@ internal sealed interface DynamicParamsResult {
 internal class DynamicParamsLoader(
     private val ticketManager: TicketManager,
     private val gatewayManager: GatewayManager,
+    private val isFileCacheEnabled: () -> Boolean,
     private val operationTimeout: Milliseconds = DEFAULT_OPERATION_TIMEOUT,
+    private val fileTimeout: Milliseconds = DEFAULT_FILE_TIMEOUT,
     private val configurationProvider: suspend () -> Configuration = { DbManager.listenConfigurations().first() },
 ) {
 
     internal suspend fun load(strategy: DynamicParamsLoadingStrategy): DynamicParamsResult = when (strategy) {
         is DynamicParamsLoadingStrategy.ByOperation -> loadByOperation(strategy)
-        is DynamicParamsLoadingStrategy.ByUrl -> DynamicParamsResult.Failed("ByUrlLoadingStrategy is not supported yet", isNetworkError = false)
+        is DynamicParamsLoadingStrategy.ByUrl -> loadByUrl(strategy)
+    }.also { result ->
+        if (result is DynamicParamsResult.Loaded) {
+            mindboxLogI("${strategy.source()} returned dynamic params: ${result.params.keys}")
+        }
     }
 
-    private suspend fun loadByOperation(strategy: DynamicParamsLoadingStrategy.ByOperation): DynamicParamsResult {
-        val result = runCatching {
+    private fun DynamicParamsLoadingStrategy.source(): String = when (this) {
+        is DynamicParamsLoadingStrategy.ByOperation -> "Operation $operation"
+        is DynamicParamsLoadingStrategy.ByUrl -> "File $url"
+    }
+
+    private suspend fun loadByOperation(strategy: DynamicParamsLoadingStrategy.ByOperation): DynamicParamsResult =
+        runCatching {
             val configuration = configurationProvider()
             val ticket = if (strategy.withTicket) ticketManager.requestTicket(strategy.ticketTimeout) else null
             withTimeoutOrNull(operationTimeout.interval.milliseconds) {
@@ -52,18 +63,29 @@ internal class DynamicParamsLoader(
                 "Operation ${strategy.operation} did not answer within ${operationTimeout.interval} ms",
                 isNetworkError = true,
             )
-        }.getOrElse { error ->
-            if (error is CancellationException) throw error
-            if (error !is VolleyError) mindboxLogE("Operation ${strategy.operation} crashed", error)
-            DynamicParamsResult.Failed(
-                "Operation ${strategy.operation} failed: ${error.describe()}",
-                isNetworkError = error is VolleyError,
+        }.getOrElse { error -> error.asFailureOf(strategy.source()) }
+
+    private suspend fun loadByUrl(strategy: DynamicParamsLoadingStrategy.ByUrl): DynamicParamsResult =
+        runCatching {
+            withTimeoutOrNull(fileTimeout.interval.milliseconds) {
+                val file = gatewayManager.fetchDynamicParamsFile(
+                    url = strategy.url,
+                    timeout = fileTimeout,
+                    shouldCache = isFileCacheEnabled(),
+                )
+                val content = file.asJsonObjectOrNull()
+                    ?: return@withTimeoutOrNull failed("${strategy.source()} is something other than a JSON object")
+                content.paramsAt(strategy.params, strategy.source())
+            } ?: DynamicParamsResult.Failed(
+                "${strategy.source()} did not load within ${fileTimeout.interval} ms",
+                isNetworkError = true,
             )
-        }
-        if (result is DynamicParamsResult.Loaded) {
-            mindboxLogI("Operation ${strategy.operation} returned dynamic params: ${result.params.keys}")
-        }
-        return result
+        }.getOrElse { error -> error.asFailureOf(strategy.source()) }
+
+    private fun Throwable.asFailureOf(source: String): DynamicParamsResult.Failed {
+        if (this is CancellationException) throw this
+        if (this !is VolleyError) mindboxLogE("$source crashed", this)
+        return DynamicParamsResult.Failed("$source failed: ${describe()}", isNetworkError = this is VolleyError)
     }
 
     private fun DynamicParamsLoadingStrategy.ByOperation.bodyWith(ticket: String?): String {
@@ -77,9 +99,7 @@ internal class DynamicParamsLoader(
     }
 
     private fun DynamicParamsLoadingStrategy.ByOperation.paramsFrom(response: String): DynamicParamsResult {
-        val answer = runCatching { JsonParser.parseString(response) }.getOrNull()
-            ?.takeIf { element -> element.isJsonObject }
-            ?.asJsonObject
+        val answer = response.asJsonObjectOrNull()
             ?: return failed("Operation $operation answered with something other than a JSON object")
         val status = answer.valueAt(STATUS)
         if (status?.describeValue() != STATUS_SUCCESS) {
@@ -90,12 +110,21 @@ internal class DynamicParamsLoader(
                 return failed("Operation $operation answer does not meet the success condition: $path is not ${expected.describeValue()}")
             }
         }
-        val loaded = params.mapValues { (name, path) ->
-            answer.valueAt(path)?.takeUnless { value -> value.isEmptyValue() }
-                ?: return failed("Operation $operation answer has no value at $path for param $name")
+        return answer.paramsAt(params, "Operation $operation answer")
+    }
+
+    private fun JsonObject.paramsAt(paths: Map<String, String>, source: String): DynamicParamsResult {
+        val loaded = paths.mapValues { (name, path) ->
+            valueAt(path)?.takeUnless { value -> value.isEmptyValue() }
+                ?: return failed("$source has no value at $path for param $name")
         }
         return DynamicParamsResult.Loaded(loaded)
     }
+
+    private fun String.asJsonObjectOrNull(): JsonObject? =
+        runCatching { JsonParser.parseString(this) }.getOrNull()
+            ?.takeIf { element -> element.isJsonObject }
+            ?.asJsonObject
 
     private fun failed(description: String): DynamicParamsResult.Failed =
         DynamicParamsResult.Failed(description, isNetworkError = false)
@@ -131,6 +160,7 @@ internal class DynamicParamsLoader(
 
     internal companion object {
         val DEFAULT_OPERATION_TIMEOUT = Milliseconds(3_000L)
+        val DEFAULT_FILE_TIMEOUT = Milliseconds(3_000L)
         private const val CUSTOMER = "customer"
         private const val AUTHENTICATION_TICKET = "authenticationTicket"
         private const val STATUS = "status"

@@ -84,7 +84,7 @@ class WebViewInAppViewHolderDynamicParamsTest {
         mockkObject(DbManager)
         mockkObject(MindboxLoggerImpl)
         every { DbManager.listenConfigurations() } returns flowOf(mockk<Configuration>(relaxed = true))
-        coEvery { gatewayManager.fetchWebViewContent(any()) } returns "<html>inapp</html>"
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } returns "<html>inapp</html>"
     }
 
     @After

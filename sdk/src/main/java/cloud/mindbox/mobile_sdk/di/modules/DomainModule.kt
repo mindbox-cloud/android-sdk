@@ -61,6 +61,7 @@ internal fun DomainModule(
         DynamicParamsLoader(
             ticketManager = ticketManager,
             gatewayManager = gatewayManager,
+            isFileCacheEnabled = { webViewCachePolicy.isCacheEnabled },
         )
     }
 

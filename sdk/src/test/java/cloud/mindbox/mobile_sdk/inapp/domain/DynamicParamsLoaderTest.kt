@@ -2,7 +2,6 @@ package cloud.mindbox.mobile_sdk.inapp.domain
 
 import com.google.gson.JsonNull
 import cloud.mindbox.mobile_sdk.authentication.TicketManager
-import cloud.mindbox.mobile_sdk.inapp.domain.models.DynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.managers.GatewayManager
 import cloud.mindbox.mobile_sdk.models.Configuration
 import cloud.mindbox.mobile_sdk.models.InAppStub
@@ -13,6 +12,7 @@ import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,12 +34,23 @@ internal class DynamicParamsLoaderTest {
     private val gatewayManager = mockk<GatewayManager>()
     private val configuration = mockk<Configuration>()
     private val operationTimeout = Milliseconds(3_000L)
-    private val loader = DynamicParamsLoader(ticketManager, gatewayManager, operationTimeout) { configuration }
+    private val fileTimeout = Milliseconds(3_000L)
+    private var isFileCacheEnabled = true
+    private val loader =
+        DynamicParamsLoader(ticketManager, gatewayManager, { isFileCacheEnabled }, operationTimeout, fileTimeout) { configuration }
 
     private val strategy = InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(2_000L))
     private val rendered = """{"status":"Success","personalizerResult":{"status":"Rendered","html":"<p>personal</p>"}}"""
 
+    private val urlStrategy = InAppStub.getByUrlStrategy()
+    private val fileUrl = urlStrategy.url
+    private val file = """{"html":"<p>form</p>"}"""
+
     private val sentBody = slot<String>()
+
+    private fun givenFile(content: String) {
+        coEvery { gatewayManager.fetchDynamicParamsFile(fileUrl, fileTimeout, any()) } returns content
+    }
 
     private fun givenAnswer(answer: String) {
         coEvery {
@@ -63,12 +74,118 @@ internal class DynamicParamsLoaderTest {
     }
 
     @Test
-    fun `a by url strategy fails the load without a ticket or a request until it is supported`() = runTest {
-        val result = loader.load(DynamicParamsLoadingStrategy.ByUrl)
+    fun `a by url strategy loads its file without a ticket or an operation and gives the params by their paths`() = runTest {
+        givenFile("""{"html":"<p>form</p>","meta":{"revision":7,"tags":["a"]}}""")
+        val strategy = urlStrategy.copy(params = mapOf("html" to "html", "revision" to "meta.revision", "tags" to "meta.tags"))
 
-        assertEquals(DynamicParamsResult.Failed("ByUrlLoadingStrategy is not supported yet", isNetworkError = false), result)
+        val result = loader.load(strategy)
+
+        assertEquals(
+            DynamicParamsResult.Loaded(
+                mapOf(
+                    "html" to JsonPrimitive("<p>form</p>"),
+                    "revision" to JsonPrimitive(7),
+                    "tags" to JsonParser.parseString("""["a"]"""),
+                )
+            ),
+            result,
+        )
+        coVerify(exactly = 1) { gatewayManager.fetchDynamicParamsFile(fileUrl, fileTimeout, any()) }
         coVerify(exactly = 0) { ticketManager.requestTicket(any()) }
         coVerify(exactly = 0) { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `the file is cached only while the webview cache toggle is on`() = runTest {
+        givenFile(file)
+
+        isFileCacheEnabled = true
+        loader.load(urlStrategy)
+        isFileCacheEnabled = false
+        loader.load(urlStrategy)
+
+        coVerifyOrder {
+            gatewayManager.fetchDynamicParamsFile(fileUrl, fileTimeout, shouldCache = true)
+            gatewayManager.fetchDynamicParamsFile(fileUrl, fileTimeout, shouldCache = false)
+        }
+    }
+
+    @Test
+    fun `a file that cannot be shown fails the load and names why without quoting the file`() = runTest {
+        val cases = mapOf(
+            """{"html":""}""" to "File $fileUrl has no value at html for param html",
+            """{"html":null}""" to "File $fileUrl has no value at html for param html",
+            """{"html":"   "}""" to "File $fileUrl has no value at html for param html",
+            """{"html":[]}""" to "File $fileUrl has no value at html for param html",
+            """{"html":{}}""" to "File $fileUrl has no value at html for param html",
+            """{"content":"<p>form</p>"}""" to "File $fileUrl has no value at html for param html",
+            """["not","an","object"]""" to "File $fileUrl is something other than a JSON object",
+            "<html><p>form</p></html>" to "File $fileUrl is something other than a JSON object",
+            "" to "File $fileUrl is something other than a JSON object",
+        )
+
+        cases.forEach { (content, expectedDescription) ->
+            givenFile(content)
+
+            assertEquals(content, DynamicParamsResult.Failed(expectedDescription, isNetworkError = false), loader.load(urlStrategy))
+        }
+    }
+
+    @Test
+    fun `a file that the server refuses fails the load with the status code`() = runTest {
+        val error = ServerError(NetworkResponse(404, "<Error>NoSuchKey</Error>".toByteArray(), false, 10L, emptyList()))
+        coEvery { gatewayManager.fetchDynamicParamsFile(any(), any(), any()) } throws error
+
+        val result = loader.load(urlStrategy)
+
+        assertEquals(DynamicParamsResult.Failed("File $fileUrl failed: ServerError, statusCode=404", isNetworkError = true), result)
+    }
+
+    @Test
+    fun `a file that does not load within its own limit fails the load`() = runTest {
+        coEvery { gatewayManager.fetchDynamicParamsFile(any(), any(), any()) } coAnswers { awaitCancellation() }
+
+        val result = async { loader.load(urlStrategy) }
+        advanceUntilIdle()
+
+        assertEquals(
+            DynamicParamsResult.Failed("File $fileUrl did not load within 3000 ms", isNetworkError = true),
+            result.await(),
+        )
+        assertEquals(3_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `a file that loads just within its limit gives the params`() = runTest {
+        coEvery { gatewayManager.fetchDynamicParamsFile(any(), any(), any()) } coAnswers {
+            delay(2_900L)
+            file
+        }
+
+        val result = loader.load(urlStrategy)
+
+        assertEquals(DynamicParamsResult.Loaded(mapOf("html" to JsonPrimitive("<p>form</p>"))), result)
+        assertEquals(2_900L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `a cancelled load cancels the file request and gives no result`() = runTest {
+        var isRequestCancelled = false
+        coEvery { gatewayManager.fetchDynamicParamsFile(any(), any(), any()) } coAnswers {
+            try {
+                awaitCancellation()
+            } finally {
+                isRequestCancelled = true
+            }
+        }
+        val result = async { loader.load(urlStrategy) }
+        runCurrent()
+
+        result.cancel()
+        runCurrent()
+
+        assertTrue(isRequestCancelled)
+        assertTrue(result.isCancelled)
     }
 
     @Test

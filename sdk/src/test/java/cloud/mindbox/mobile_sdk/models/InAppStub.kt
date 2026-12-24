@@ -26,6 +26,11 @@ internal class InAppStub {
             params = mapOf("html" to "personalizerResult.html"),
         )
 
+        fun getByUrlStrategy(
+            url: String = "https://inapp.local/revisions/revision-id.json",
+            params: Map<String, String> = mapOf("html" to "html"),
+        ): DynamicParamsLoadingStrategy.ByUrl = DynamicParamsLoadingStrategy.ByUrl(url = url, params = params)
+
         fun getInApp(): InApp = InApp(
             id = "",
             minVersion = null,

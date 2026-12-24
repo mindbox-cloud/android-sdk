@@ -9,6 +9,7 @@ import com.google.gson.JsonParser
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,6 +71,46 @@ internal class DynamicParamsLoadingStrategyConfigTest {
         assertEquals(JsonParser.parseString("""{"personalizerResult.status":"Rendered"}"""), strategyDto.successCondition)
         assertEquals(JsonParser.parseString("""{"html":"personalizerResult.html"}"""), strategyDto.params)
         assertTrue(modalWindowValidator.isValid(modal))
+    }
+
+    @Test
+    fun `an in-app as the backend builds it for a by url strategy passes the sdk version filter and keeps its strategy`() {
+        val strategy = """{"${'$'}type":"ByUrlLoadingStrategy","url":"https://inapp.local/revisions/79238912-bd73-5f2e-aace-9410710f678a.json",""" +
+            """"params":{"html":"html"}}"""
+        val layer = """{"${'$'}type":"webview","baseUrl":"https://inapp.local/popup","contentUrl":"https://inapp.local/inapps.html",""" +
+            """"params":{"formId":"162340"},"dynamicParamsLoadingStrategy":$strategy}"""
+        val config = """{"inapps":[{"id":"inapp-id","sdkVersion":{"min":14,"max":null},"targeting":{"${'$'}type":"true"},""" +
+            """"form":{"variants":[{"${'$'}type":"modal","content":{"background":{"layers":[$layer]},"elements":[]}}]}}]}"""
+
+        val inApp = serializationManager.deserializeToConfigDtoBlank(config)?.inApps?.single()!!
+
+        assertTrue(dataModule.inAppValidator.validateInAppVersion(inApp))
+        val modal = serializationManager.deserializeToInAppFormDto(inApp.form, inApp.id)?.variants?.single() as PayloadDto.ModalWindowDto
+        val webViewLayer = modal.content?.background?.layers?.single() as WebViewLayerDto
+        val strategyDto = webViewLayer.dynamicParamsLoadingStrategy!!
+        assertEquals("https://inapp.local/revisions/79238912-bd73-5f2e-aace-9410710f678a.json", strategyDto.url)
+        assertEquals(JsonParser.parseString("""{"html":"html"}"""), strategyDto.params)
+        assertNull(strategyDto.ticket)
+        assertTrue(modalWindowValidator.isValid(modal))
+    }
+
+    @Test
+    fun `a webview modal is invalid when a field of a by url strategy is missing or has a value of another type`() {
+        val cases = mapOf(
+            "no url" to """"params":{"html":"html"}""",
+            "url is relative" to """"url":"/revisions/revision-id.json","params":{"html":"html"}""",
+            "url is an object" to """"url":{},"params":{"html":"html"}""",
+            "no params" to """"url":"https://inapp.local/revisions/revision-id.json"""",
+            "empty params" to """"url":"https://inapp.local/revisions/revision-id.json","params":{}""",
+            "a param path is a number" to """"url":"https://inapp.local/revisions/revision-id.json","params":{"html":1}""",
+        )
+
+        cases.forEach { (name, fields) ->
+            val layer = """{"${'$'}type":"webview","baseUrl":"https://inapp.local/popup","contentUrl":"https://inapp.local/inapps.html",""" +
+                """"dynamicParamsLoadingStrategy":{"${'$'}type":"ByUrlLoadingStrategy",$fields}}"""
+
+            assertFalse(name, modalWindowValidator.isValid(modalOf(layer)))
+        }
     }
 
     @Test

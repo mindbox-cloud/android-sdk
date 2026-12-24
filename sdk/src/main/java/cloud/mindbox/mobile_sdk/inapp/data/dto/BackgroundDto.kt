@@ -92,6 +92,8 @@ internal data class BackgroundDto(
                 val body: JsonObject?,
                 @SerializedName("successCondition")
                 val successCondition: JsonObject?,
+                @SerializedName("url")
+                val url: String?,
                 @SerializedName("params")
                 val params: JsonObject?,
             ) {
