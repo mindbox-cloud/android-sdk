@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import cloud.mindbox.mobile_sdk.authentication.AppReturnWaits
 import com.google.gson.JsonElement
 import android.app.Activity
 import android.os.Looper
@@ -32,6 +33,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -3113,6 +3115,56 @@ class EmbeddedBlocksRegistryTest {
 
         assertEquals(listOf(SessionEpoch(1L)), handle.answers.map { answer -> answer.sessionEpoch })
         assertEquals(listOf(Milliseconds(5_000L)), handle.answers.map { answer -> answer.selectionTime })
+    }
+
+    @Test
+    fun `the selection time leaves out the waits for the app to return`() {
+        coEvery { interactor.selectInAppForPlace(place, any()) } coAnswers {
+            advance(Milliseconds(300L))
+            currentCoroutineContext()[AppReturnWaits]?.track { advance(Milliseconds(15_000L)) }
+            advance(Milliseconds(400L))
+            winner()
+        }
+        val handle = RecordingHandle()
+        val controller = controller()
+        controller.register(place, handle)
+        idleMain()
+
+        controller.onBlockAppeared(place)
+        idleMain()
+
+        assertEquals(listOf(Milliseconds(700L)), handle.selectionTimes)
+    }
+
+    @Test
+    fun `a new session's ask leaves out the wait the resolve in flight before it went on with after the renewal`() {
+        val appReturn = CompletableDeferred<Unit>()
+        var resolves = 0
+        coEvery { interactor.selectInAppForPlace(place, any()) } coAnswers {
+            if (resolves++ == 0) {
+                currentCoroutineContext()[AppReturnWaits]?.track { appReturn.await() }
+            }
+            advance(Milliseconds(200L))
+            winner()
+        }
+        val handle = RecordingHandle()
+        val controller = controller()
+        controller.register(place, handle)
+        idleMain()
+        clock = Milliseconds(1_000L)
+        controller.onBlockAppeared(place)
+        idleMain()
+
+        currentSessionEpoch = SessionEpoch(1L)
+        clock = Milliseconds(4_000L)
+        sessionEpochs.value = SessionEpoch(1L)
+        idleMain()
+        clock = Milliseconds(19_000L)
+        appReturn.complete(Unit)
+        idleMain()
+
+        assertEquals(listOf(SessionEpoch(1L)), handle.answers.map { answer -> answer.sessionEpoch })
+        assertEquals(listOf(Milliseconds(400L)), handle.selectionTimes)
     }
 
     @Test

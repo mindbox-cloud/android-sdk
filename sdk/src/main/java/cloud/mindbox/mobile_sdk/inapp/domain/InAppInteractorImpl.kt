@@ -2,6 +2,7 @@ package cloud.mindbox.mobile_sdk.inapp.domain
 
 import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.abtests.InAppABTestLogic
+import cloud.mindbox.mobile_sdk.authentication.AppReturnWaits
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionState
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
 import cloud.mindbox.mobile_sdk.inapp.data.managers.isLiveSession
@@ -51,6 +52,7 @@ import cloud.mindbox.mobile_sdk.utils.TimeProvider
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.withContext
 
 internal class InAppInteractorImpl(
     private val mobileConfigRepository: MobileConfigRepository,
@@ -120,14 +122,17 @@ internal class InAppInteractorImpl(
                 mindboxLogD("Event triggered: ${event.name}")
             }.map { event ->
                 val triggerTimeMillis = timeProvider.currentTimestamp()
+                val returnWaits = AppReturnWaits(timeProvider::monotonicMillis)
                 val candidates = inAppFilteringManager.filterUnShownInAppsByEvent(inApps, event)
                     .let { inAppFilteringManager.filterOutNonOverlayInApps(it) }
-                val inApp: InApp? = chooseAmongCandidates(
-                    logLabel = "Event '${event.name}'",
-                    candidates = candidates,
-                    triggerEvent = event,
-                    selectVariant = { candidate -> candidate.firstOverlayVariant() }
-                )?.also { winner ->
+                val inApp: InApp? = withContext(returnWaits) {
+                    chooseAmongCandidates(
+                        logLabel = "Event '${event.name}'",
+                        candidates = candidates,
+                        triggerEvent = event,
+                        selectVariant = { candidate -> candidate.firstOverlayVariant() }
+                    )
+                }?.also { winner ->
                     inAppProcessingManager.sendTargetedInApp(winner, event)
                     inAppRepository.saveTargetedInAppWithEvent(
                         inAppId = winner.id,
@@ -144,7 +149,7 @@ internal class InAppInteractorImpl(
                 if (inApp?.overlayHostsWebPage() == true) {
                     inAppProcessingManager.prefetchTargetingDependencies(inAppRepository.getCurrentSessionInApps())
                 }
-                inApp?.let { inapp -> inapp to timeProvider.elapsedSince(triggerTimeMillis) }
+                inApp?.let { inapp -> inapp to returnWaits.excludedFrom(timeProvider.elapsedSince(triggerTimeMillis)) }
             }
             .onEach { pair ->
                 pair?.let { (inApp, preparedTime) -> mindboxLogI("InApp ${inApp.id} isPriority=${inApp.isPriority}, delayTime=${inApp.delayTime}, skipLimitChecks=${inApp.isPriority}, preparedTime = ${preparedTime.interval} ms") }

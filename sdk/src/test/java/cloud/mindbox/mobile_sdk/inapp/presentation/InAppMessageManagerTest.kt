@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.inapp.presentation
 
+import cloud.mindbox.mobile_sdk.authentication.AppReturnWaits
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Form
 import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
@@ -37,6 +38,7 @@ import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -646,6 +648,34 @@ internal class InAppMessageManagerTest {
         callbacks.captured.onInAppShown.onShown()
 
         verify(exactly = 1) { inAppMessageInteractor.saveShownInApp(match { show -> show.inAppId == variant.inAppId && show.warnings == ticketTimeout }, 100L) }
+    }
+
+    @Test
+    fun `showInAppById leaves the waits for the app to return out of the time to display`() = runTest {
+        var clock = 1_000L
+        val inApp = InAppStub.getInApp().copy(id = "tap-id")
+        val requested = InAppToShow(inApp, inApp.form.variants.first())
+        every { timeProvider.monotonicMillis() } answers { Milliseconds(clock) }
+        every { timeProvider.monotonicElapsedSince(any()) } answers { Milliseconds(clock - 1_000L) }
+        every { timeProvider.currentTimestamp() } returns Timestamp(0L)
+        coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns requested
+        coEvery { inAppMessageInteractor.withDynamicParams(any(), any()) } coAnswers {
+            clock += 300L
+            currentCoroutineContext()[AppReturnWaits]?.track { clock += 15_000L }
+            clock += 400L
+            requested
+        }
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
+        val callbacks = slot<InAppActionCallbacks>()
+        every {
+            inAppMessageViewDisplayer.showInAppMessageNow(any(), capture(callbacks), any(), any(), any())
+        } just runs
+
+        createManager().showInAppById("tap-id", emptyMap(), requesterIsActive = { true }) {}
+        advanceUntilIdle()
+        callbacks.captured.onInAppShown.onShown()
+
+        verify(exactly = 1) { inAppMessageInteractor.saveShownInApp(match { show -> show.timeToDisplay == Milliseconds(700L) }, any()) }
     }
 
     @Test

@@ -3,6 +3,7 @@ package cloud.mindbox.mobile_sdk.inapp.presentation
 import android.app.Activity
 import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.Mindbox
+import cloud.mindbox.mobile_sdk.authentication.AppReturnWaits
 import cloud.mindbox.mobile_sdk.firstOverlayVariant
 import cloud.mindbox.mobile_sdk.gatedTags
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
@@ -151,7 +152,8 @@ internal class InAppMessageManagerImpl(
             return
         }
         val tags = found.inApp.gatedTags(featureToggleManager.isEnabled(SEND_INAPP_TAGS_FEATURE))
-        val inAppToShow = inAppInteractor.withDynamicParams(found, tags) ?: run {
+        val returnWaits = AppReturnWaits(timeProvider::monotonicMillis)
+        val inAppToShow = withContext(returnWaits) { inAppInteractor.withDynamicParams(found, tags) } ?: run {
             outcome.settle(ShowInAppOutcome.NotShown(BridgeErrorCode.SHOW_FAILED))
             return
         }
@@ -160,7 +162,7 @@ internal class InAppMessageManagerImpl(
             inApp,
             variant,
             tags,
-            preparedTime = timeProvider.monotonicElapsedSince(tapTick),
+            preparedTime = returnWaits.excludedFrom(timeProvider.monotonicElapsedSince(tapTick)),
             outcome = outcome,
         )
         withContext(Dispatchers.Main) {
