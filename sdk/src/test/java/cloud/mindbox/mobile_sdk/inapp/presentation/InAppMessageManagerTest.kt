@@ -28,6 +28,7 @@ import cloud.mindbox.mobile_sdk.monitoring.domain.interfaces.MonitoringInteracto
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.sortByPriority
 import cloud.mindbox.mobile_sdk.utils.LoggingExceptionHandler
+import cloud.mindbox.mobile_sdk.utils.PausableStopwatch
 import cloud.mindbox.mobile_sdk.utils.SystemTimeProvider
 import cloud.mindbox.mobile_sdk.utils.mockLogger
 import cloud.mindbox.mobile_sdk.utils.mockPreferencesConfigSetter
@@ -676,6 +677,37 @@ internal class InAppMessageManagerTest {
         callbacks.captured.onInAppShown.onShown()
 
         verify(exactly = 1) { inAppMessageInteractor.saveShownInApp(match { show -> show.timeToDisplay == Milliseconds(700L) }, any()) }
+    }
+
+    @Test
+    fun `the time to display takes the render time from its stopwatch and ignores a change of the system clock`() = runTest {
+        var clock = 1_000L
+        val inApp = InAppStub.getInApp().copy(id = "tap-id")
+        every { timeProvider.monotonicMillis() } answers { Milliseconds(clock) }
+        every { timeProvider.monotonicElapsedSince(any()) } returns Milliseconds(200L)
+        every { timeProvider.currentTimestamp() } returns Timestamp(0L)
+        coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns InAppToShow(inApp, inApp.form.variants.first())
+        every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
+        val callbacks = slot<InAppActionCallbacks>()
+        val renderTime = slot<PausableStopwatch>()
+        every {
+            inAppMessageViewDisplayer.showInAppMessageNow(any(), capture(callbacks), capture(renderTime), any(), any())
+        } just runs
+        createManager().showInAppById("tap-id", emptyMap(), requesterIsActive = { true }) {}
+        advanceUntilIdle()
+
+        renderTime.captured.resume()
+        clock += 3_000L
+        renderTime.captured.pause()
+        clock += 15_000L
+        renderTime.captured.resume()
+        clock += 500L
+        every { timeProvider.currentTimestamp() } returns Timestamp(3_600_000L)
+        callbacks.captured.onInAppShown.onShown()
+
+        verify(exactly = 1) {
+            inAppMessageInteractor.saveShownInApp(match { show -> show.timeToDisplay == Milliseconds(3_700L) }, 3_600_000L)
+        }
     }
 
     @Test

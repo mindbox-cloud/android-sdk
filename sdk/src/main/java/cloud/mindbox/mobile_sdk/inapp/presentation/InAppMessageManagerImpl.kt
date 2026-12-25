@@ -29,6 +29,7 @@ import cloud.mindbox.mobile_sdk.managers.UserVisitManager
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.models.Timestamp
 import cloud.mindbox.mobile_sdk.monitoring.domain.interfaces.MonitoringInteractor
+import cloud.mindbox.mobile_sdk.utils.PausableStopwatch
 import cloud.mindbox.mobile_sdk.utils.TimeProvider
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatchingSuspending
@@ -113,7 +114,7 @@ internal class InAppMessageManagerImpl(
 
                 inAppMessageViewDisplayer.tryShowInAppMessage(
                     inAppType = inAppMessage,
-                    onRenderStart = callbacks.onRenderStart,
+                    renderTime = callbacks.renderTime,
                     tags = tags,
                     inAppActionCallbacks = callbacks
                 )
@@ -173,7 +174,7 @@ internal class InAppMessageManagerImpl(
             }
             inAppMessageViewDisplayer.showInAppMessageNow(
                 inAppType = variant,
-                onRenderStart = callbacks.onRenderStart,
+                renderTime = callbacks.renderTime,
                 tags = tags,
                 extraParams = extraParams,
                 inAppActionCallbacks = callbacks
@@ -190,11 +191,9 @@ internal class InAppMessageManagerImpl(
         private val outcome: TerminalOutcome? = null,
     ) : InAppActionCallbacks {
 
-        private var renderStartTime = Timestamp(0L)
+        val renderTime = PausableStopwatch(timeProvider::monotonicMillis)
 
         private val state = AtomicReference<ShowState>(ShowState.Pending)
-
-        val onRenderStart: () -> Unit = { renderStartTime = timeProvider.currentTimestamp() }
 
         override val onInAppClick = OnInAppClick {
             inAppInteractor.sendInAppClicked(variant.inAppId, tags)
@@ -203,7 +202,7 @@ internal class InAppMessageManagerImpl(
             val shown = ShowState.Shown(at = timeProvider.currentTimestamp())
             if (!state.compareAndSet(ShowState.Pending, shown)) return@OnInAppShown
             outcome?.settle(ShowInAppOutcome.Shown)
-            handleInAppShown(shown.at, renderStartTime, preparedTime, variant, tags)
+            handleInAppShown(shown.at, renderTime.elapsed, preparedTime, variant, tags)
         }
         override val onInAppDismiss = OnInAppDismiss {
             when (val current = state.get()) {
@@ -310,16 +309,15 @@ internal class InAppMessageManagerImpl(
 
     private fun handleInAppShown(
         shownTime: Timestamp,
-        renderStartTime: Timestamp,
+        renderTime: Milliseconds,
         preparedTimeMs: Milliseconds,
         inAppMessage: InAppType,
         tags: Map<String, String>?
     ) {
-        val renderTime = shownTime - renderStartTime
-        mindboxLogI("Render time is ${renderTime.ms}ms, prepared time is ${preparedTimeMs.interval}ms")
+        mindboxLogI("Render time is ${renderTime.interval}ms, prepared time is ${preparedTimeMs.interval}ms")
         val show = InAppShowData(
             inAppId = inAppMessage.inAppId,
-            timeToDisplay = Milliseconds(preparedTimeMs.interval + renderTime.ms),
+            timeToDisplay = Milliseconds(preparedTimeMs.interval + renderTime.interval),
             tags = tags,
             warnings = inAppMessage.showWarnings(),
         )

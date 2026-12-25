@@ -11,7 +11,6 @@ import cloud.mindbox.mobile_sdk.annotations.InternalMindboxApi
 import cloud.mindbox.mobile_sdk.Mindbox
 import cloud.mindbox.mobile_sdk.di.mindboxInject
 import cloud.mindbox.mobile_sdk.embedded.EmbeddedBlockState
-import cloud.mindbox.mobile_sdk.embedded.EmbeddedBlockStopwatch
 import cloud.mindbox.mobile_sdk.findActivity
 import cloud.mindbox.mobile_sdk.gatedTags
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
@@ -59,6 +58,7 @@ import cloud.mindbox.mobile_sdk.models.getShortUserAgent
 import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
 import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
 import cloud.mindbox.mobile_sdk.utils.Constants
+import cloud.mindbox.mobile_sdk.utils.PausableStopwatch
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatchingSuspending
 import cloud.mindbox.mobile_sdk.inapp.domain.extensions.sendBlockFailureWithContext
 import com.google.gson.Gson
@@ -211,7 +211,7 @@ internal class EmbeddedBlockWebViewHolder(
 
     @Volatile private var renderedTimeToDisplay: Milliseconds? = null
 
-    private var onScreenTime = EmbeddedBlockStopwatch(now = { timeProvider.monotonicMillis() })
+    private var onScreenTime = PausableStopwatch(now = { timeProvider.monotonicMillis() })
 
     private val currentTimeToDisplay: Milliseconds
         get() = Milliseconds(selectionTime.interval + onScreenTime.elapsed.interval)
@@ -319,7 +319,7 @@ internal class EmbeddedBlockWebViewHolder(
     private fun restartShowTiming(selectionTime: Milliseconds) {
         this.selectionTime = selectionTime
         renderedTimeToDisplay = null
-        onScreenTime = EmbeddedBlockStopwatch(now = { timeProvider.monotonicMillis() }).also { stopwatch ->
+        onScreenTime = PausableStopwatch(now = { timeProvider.monotonicMillis() }).also { stopwatch ->
             if (isActive) stopwatch.resume()
         }
     }

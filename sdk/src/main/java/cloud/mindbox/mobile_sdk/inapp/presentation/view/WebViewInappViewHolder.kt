@@ -67,12 +67,12 @@ internal class WebViewInAppViewHolder(
 ) : AbstractInAppViewHolder<InAppType.WebView>(wrapper, controller, inAppCallback), MindboxWebPage {
 
     companion object {
-        internal fun initTimeoutDescription(readyCheckFailure: String?): String {
+        internal fun initTimeoutDescription(readyCheckFailure: String?, isContentFetched: Boolean = true): String {
             val seconds = Constants.WebView.readyTimeout.interval / 1_000
-            return if (readyCheckFailure != null) {
-                "JS bridge not found on the loaded page within ${seconds}s: $readyCheckFailure."
-            } else {
-                "Page did not send init within ${seconds}s."
+            return when {
+                readyCheckFailure != null -> "JS bridge not found on the loaded page within ${seconds}s: $readyCheckFailure."
+                isContentFetched -> "Page did not send init within ${seconds}s."
+                else -> "Page HTML was not fetched within ${seconds}s."
             }
         }
 
@@ -110,6 +110,7 @@ internal class WebViewInAppViewHolder(
     private var readyChecker: WebViewReadyChecker? = null
     private var hasInitialized = false
     private var hasShownFired = false
+    private var isInBackground = false
     private var pendingReadyCheckFailure: String? = null
     private var lastLoadedContent: WebViewHtmlContent? = null
     private var initTimeout: Runnable? = null
@@ -399,13 +400,10 @@ internal class WebViewInAppViewHolder(
         val controller = webViewController ?: return
         val content = lastLoadedContent ?: return
         mindboxLogI("[WebView] Retrying In-App content load with cache bypassed (${noCacheRetryPolicy.lastHttpErrorDetail})")
-        // stop timer when retry
-        initTimeout?.let(mainHandler::removeCallbacks)
-        initTimeout = null
-        Stopwatch.stop(TIMER)
         readyChecker?.cancel()
         controller.setCacheBypass(true)
         onContentPageLoaded(content)
+        restartInitTimer()
     }
 
     private fun handleShouldOverrideUrlLoading(url: String?, isForMainFrame: Boolean?): Boolean {
@@ -611,6 +609,7 @@ internal class WebViewInAppViewHolder(
             webViewPrewarmManager.onRealShowWillStart()
             val controller: WebViewController = createWebViewController(layer)
             webViewController = controller
+            restartInitTimer()
 
             pageScope.launch {
                 val configuration: Configuration = DbManager.listenConfigurations().first()
@@ -713,28 +712,34 @@ internal class WebViewInAppViewHolder(
             pendingReadyCheckFailure = null
             lastLoadedContent = content
             controller.loadContent(content)
-            startTimer {
-                initTimeout = null
-                Stopwatch.stop(TIMER)
-                val readyCheckFailure = pendingReadyCheckFailure
-                val httpErrorSuffix = noCacheRetryPolicy.lastHttpErrorDetail?.let { detail ->
-                    " Last script HTTP error: $detail; no-cache retry attempted: ${noCacheRetryPolicy.hasRetried}."
-                }.orEmpty()
-                inAppFailureTracker.sendFailureWithContext(
-                    inAppId = wrapper.inAppType.inAppId,
-                    failureReason = if (readyCheckFailure != null) {
-                        FailureReason.WEBVIEW_PRESENTATION_FAILED
-                    } else {
-                        FailureReason.WEBVIEW_LOAD_FAILED
-                    },
-                    errorDescription = initTimeoutDescription(readyCheckFailure) + httpErrorSuffix,
-                    tags = wrapper.tags
-                )
-                inAppController.close()
-            }
         } ?: run {
             mindboxLogW("WebView controller is null when loading content, skipping")
         }
+    }
+
+    private fun restartInitTimer() {
+        stopTimer()
+        if (isInBackground) return
+        startTimer(::onInitTimeout)
+    }
+
+    private fun onInitTimeout() {
+        stopTimer()
+        val readyCheckFailure = pendingReadyCheckFailure
+        val httpErrorSuffix = noCacheRetryPolicy.lastHttpErrorDetail?.let { detail ->
+            " Last script HTTP error: $detail; no-cache retry attempted: ${noCacheRetryPolicy.hasRetried}."
+        }.orEmpty()
+        inAppFailureTracker.sendFailureWithContext(
+            inAppId = wrapper.inAppType.inAppId,
+            failureReason = if (readyCheckFailure != null) {
+                FailureReason.WEBVIEW_PRESENTATION_FAILED
+            } else {
+                FailureReason.WEBVIEW_LOAD_FAILED
+            },
+            errorDescription = initTimeoutDescription(readyCheckFailure, isContentFetched = lastLoadedContent != null) + httpErrorSuffix,
+            tags = wrapper.tags
+        )
+        inAppController.close()
     }
 
     private fun stopTimer(): String? {
@@ -746,7 +751,6 @@ internal class WebViewInAppViewHolder(
 
     private fun startTimer(onTimeOut: () -> Unit) {
         Stopwatch.start(TIMER)
-        initTimeout?.let(mainHandler::removeCallbacks)
         val timeout = Runnable { onTimeOut() }
         initTimeout = timeout
         mainHandler.postDelayed(timeout, Constants.WebView.readyTimeout.interval)
@@ -768,6 +772,7 @@ internal class WebViewInAppViewHolder(
     override fun reattach(currentRoot: MindboxView) {
         currentMindboxView = currentRoot
         super.reattach(currentRoot)
+        resumeInitTimer()
         wrapper.inAppType.layers.forEach { layer ->
             when (layer) {
                 is Layer.WebViewLayer -> renderLayer(layer)
@@ -781,7 +786,14 @@ internal class WebViewInAppViewHolder(
     override fun canReuseOnRestore(inAppId: String): Boolean = wrapper.inAppType.inAppId == inAppId
 
     override fun onStop() {
-        // do nothing
+        isInBackground = true
+        stopTimer()?.let { waited -> mindboxLogI("[WebView] In-app ${wrapper.inAppType.inAppId}: init wait stopped in background after $waited") }
+    }
+
+    private fun resumeInitTimer() {
+        if (!isInBackground) return
+        isInBackground = false
+        if (!hasInitialized) restartInitTimer()
     }
 
     override fun onClose() {

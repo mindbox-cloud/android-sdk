@@ -201,12 +201,16 @@ internal class InAppSupersedeEndToEndTest {
             .apply { isAccessible = true }
             .get(holder)
 
-    private fun awaitLoadedPageOf(inAppId: String): WebView {
-        await { onScreenId() == inAppId }
+    private fun pageOf(holder: InAppViewHolder<*>): WebView {
         val controller = WebViewInAppViewHolder::class.java.getDeclaredField("webViewController")
             .apply { isAccessible = true }
-            .get(onScreen()) as WebViewController
-        val page = controller.view as WebView
+            .get(holder) as WebViewController
+        return controller.view as WebView
+    }
+
+    private fun awaitLoadedPageOf(inAppId: String): WebView {
+        await { onScreenId() == inAppId }
+        val page = pageOf(onScreen()!!)
         await { shadowOf(page).lastLoadDataWithBaseURL != null }
         return page
     }
@@ -433,13 +437,13 @@ internal class InAppSupersedeEndToEndTest {
         coEvery { gatewayManager.fetchWebViewContent(contentUrlOf("story-1"), any()) } coAnswers { content.await() }
         askToShow("story-1")
         await { onScreenId() == "story-1" }
-        val story = onScreen()!!
+        val page = pageOf(onScreen()!!)
 
         content.complete("<html>story</html>")
-        val armedBeforeTheMainThreadRan = initTimeoutOf(story) != null
-        await { initTimeoutOf(story) != null }
+        val loadedBeforeTheMainThreadRan = shadowOf(page).lastLoadDataWithBaseURL != null
+        await { shadowOf(page).lastLoadDataWithBaseURL != null }
 
-        assertFalse(armedBeforeTheMainThreadRan)
+        assertFalse(loadedBeforeTheMainThreadRan)
     }
 
     @Test

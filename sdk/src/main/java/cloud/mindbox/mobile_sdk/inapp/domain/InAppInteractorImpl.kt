@@ -121,7 +121,7 @@ internal class InAppInteractorImpl(
             .onEach { event ->
                 mindboxLogD("Event triggered: ${event.name}")
             }.map { event ->
-                val triggerTimeMillis = timeProvider.currentTimestamp()
+                val triggerTick = timeProvider.monotonicMillis()
                 val returnWaits = AppReturnWaits(timeProvider::monotonicMillis)
                 val candidates = inAppFilteringManager.filterUnShownInAppsByEvent(inApps, event)
                     .let { inAppFilteringManager.filterOutNonOverlayInApps(it) }
@@ -149,7 +149,7 @@ internal class InAppInteractorImpl(
                 if (inApp?.overlayHostsWebPage() == true) {
                     inAppProcessingManager.prefetchTargetingDependencies(inAppRepository.getCurrentSessionInApps())
                 }
-                inApp?.let { inapp -> inapp to returnWaits.excludedFrom(timeProvider.elapsedSince(triggerTimeMillis)) }
+                inApp?.let { inapp -> inapp to returnWaits.excludedFrom(timeProvider.monotonicElapsedSince(triggerTick)) }
             }
             .onEach { pair ->
                 pair?.let { (inApp, preparedTime) -> mindboxLogI("InApp ${inApp.id} isPriority=${inApp.isPriority}, delayTime=${inApp.delayTime}, skipLimitChecks=${inApp.isPriority}, preparedTime = ${preparedTime.interval} ms") }

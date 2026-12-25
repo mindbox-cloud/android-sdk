@@ -291,7 +291,7 @@ class InAppInteractorImplTest {
         var clock = 0L
         val winner = givenEventWinner(InAppStub.getWebView().copy(inAppId = "winner"))
         every { timeProvider.monotonicMillis() } answers { Milliseconds(clock) }
-        every { timeProvider.elapsedSince(any()) } answers { Milliseconds(clock) }
+        every { timeProvider.monotonicElapsedSince(any()) } answers { Milliseconds(clock) }
         coEvery { inAppProcessingManager.chooseInAppToShow(any(), any(), any()) } coAnswers {
             clock += 300L
             currentCoroutineContext()[AppReturnWaits]?.track { clock += 15_000L }

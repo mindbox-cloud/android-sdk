@@ -11,6 +11,7 @@ import cloud.mindbox.mobile_sdk.R
 import cloud.mindbox.mobile_sdk.di.MindboxDI
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.InAppActionCallbacks
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppFailureTracker
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppTypeWrapper
 import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppClick
 import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppDismiss
@@ -18,6 +19,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppNotShown
 import cloud.mindbox.mobile_sdk.inapp.domain.models.OnInAppShown
 import cloud.mindbox.mobile_sdk.inapp.presentation.view.InAppViewHolder
 import cloud.mindbox.mobile_sdk.models.InAppStub
+import cloud.mindbox.mobile_sdk.utils.PausableStopwatch
 import com.google.gson.Gson
 import io.mockk.every
 import io.mockk.mockk
@@ -105,7 +107,7 @@ internal class InAppMessageViewDisplayerRestoreTest {
             every { wrapper } returns InAppTypeWrapper(
                 inAppType = InAppStub.getModalWindow().copy(inAppId = inAppId),
                 inAppActionCallbacks = callbacks,
-                onRenderStart = {},
+                renderTime = stubRenderTime(),
             )
         }
 
@@ -134,7 +136,7 @@ internal class InAppMessageViewDisplayerRestoreTest {
     @Test
     fun `restoring the paused overlay tells every queued candidate it will not be shown`() {
         val queued = CountingCallbacks()
-        displayer.tryShowInAppMessage(InAppStub.getModalWindow().copy(inAppId = "queued-id"), queued, {}, null)
+        displayer.tryShowInAppMessage(InAppStub.getModalWindow().copy(inAppId = "queued-id"), queued, stubRenderTime(), null)
         assertEquals(1, queue().size)
         setField("pausedHolder", pausedModal(CountingCallbacks()))
 
@@ -160,7 +162,7 @@ internal class InAppMessageViewDisplayerRestoreTest {
         val root = FrameLayout(ApplicationProvider.getApplicationContext<Application>())
         val activity = activityWithRoot(root)
         setField("currentActivity", activity)
-        displayer.tryShowInAppMessage(InAppStub.getSnackbar().copy(inAppId = "snackbar-id"), CountingCallbacks(), {}, null)
+        displayer.tryShowInAppMessage(InAppStub.getSnackbar().copy(inAppId = "snackbar-id"), CountingCallbacks(), stubRenderTime(), null)
 
         swipeAway(root)
         displayer.onPauseCurrentActivity(activity)
@@ -176,15 +178,65 @@ internal class InAppMessageViewDisplayerRestoreTest {
         val first = CountingCallbacks()
         setField("currentActivity", activityWithoutWindow())
 
-        displayer.tryShowInAppMessage(InAppStub.getModalWindow().copy(inAppId = "first-id"), first, {}, null)
+        displayer.tryShowInAppMessage(InAppStub.getModalWindow().copy(inAppId = "first-id"), first, stubRenderTime(), null)
 
         assertEquals(1, first.notShown)
         assertNull(currentHolder())
         assertFalse(displayer.isInAppActive())
 
         setField("currentActivity", activityWithRoot())
-        displayer.tryShowInAppMessage(InAppStub.getModalWindow().copy(inAppId = "second-id"), CountingCallbacks(), {}, null)
+        displayer.tryShowInAppMessage(InAppStub.getModalWindow().copy(inAppId = "second-id"), CountingCallbacks(), stubRenderTime(), null)
 
         assertEquals("second-id", currentHolder()?.wrapper?.inAppType?.inAppId)
+    }
+
+    private var clock = 0L
+
+    private fun showOn(activity: Activity, inAppType: InAppType = InAppStub.getModalWindow()): PausableStopwatch {
+        val renderTime = stubRenderTime { clock }
+        displayer.onResumeCurrentActivity(activity, { true }) {}
+        displayer.tryShowInAppMessage(inAppType, CountingCallbacks(), renderTime, null)
+        clock += 1_000L
+        return renderTime
+    }
+
+    @Test
+    fun `the render time stands still while the app is in the background`() {
+        val activity = activityWithRoot()
+        val renderTime = showOn(activity)
+
+        displayer.onPauseCurrentActivity(activity)
+        displayer.onStopCurrentActivity(activity)
+        clock += 15_000L
+        displayer.onResumeCurrentActivity(activity, { true }) {}
+        clock += 500L
+
+        assertEquals(1_500L, renderTime.elapsed.interval)
+    }
+
+    @Test
+    fun `the render time keeps running under a dialog that only pauses the screen`() {
+        val activity = activityWithRoot()
+        val renderTime = showOn(activity)
+
+        displayer.onPauseCurrentActivity(activity)
+        clock += 3_000L
+        displayer.onResumeCurrentActivity(activity, { true }) {}
+        clock += 500L
+
+        assertEquals(4_500L, renderTime.elapsed.interval)
+    }
+
+    @Test
+    fun `the render time keeps running when the in-app moves to the next screen`() {
+        val first = activityWithRoot()
+        val renderTime = showOn(first)
+
+        displayer.onPauseCurrentActivity(first)
+        displayer.onResumeCurrentActivity(activityWithRoot(), { true }) {}
+        displayer.onStopCurrentActivity(first)
+        clock += 500L
+
+        assertEquals(1_500L, renderTime.elapsed.interval)
     }
 }

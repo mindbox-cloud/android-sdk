@@ -23,6 +23,7 @@ import cloud.mindbox.mobile_sdk.logger.mindboxLogW
 import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
 import cloud.mindbox.mobile_sdk.root
 import cloud.mindbox.mobile_sdk.utils.MindboxUtils.Stopwatch
+import cloud.mindbox.mobile_sdk.utils.PausableStopwatch
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
 import com.google.gson.JsonElement
 import java.util.LinkedList
@@ -119,7 +120,10 @@ internal class InAppMessageViewDisplayerImpl(
 
     override fun onStopCurrentActivity(activity: Activity) {
         mindboxLogI("onStopCurrentActivity: ${activity.hashCode()}")
-        pausedHolder?.onStop()
+        pausedHolder?.let { holder ->
+            holder.wrapper.renderTime.pause()
+            holder.onStop()
+        }
     }
 
     override fun onPauseCurrentActivity(activity: Activity) {
@@ -136,10 +140,10 @@ internal class InAppMessageViewDisplayerImpl(
     override fun tryShowInAppMessage(
         inAppType: InAppType,
         inAppActionCallbacks: InAppActionCallbacks,
-        onRenderStart: () -> Unit,
+        renderTime: PausableStopwatch,
         tags: Map<String, String>?,
     ) {
-        val wrapper = InAppTypeWrapper(inAppType, inAppActionCallbacks, onRenderStart, tags)
+        val wrapper = InAppTypeWrapper(inAppType, inAppActionCallbacks, renderTime, tags)
 
         if (isUiPresent() && currentHolder == null && pausedHolder == null) {
             val duration = Stopwatch.track(Stopwatch.INIT_SDK)
@@ -167,7 +171,7 @@ internal class InAppMessageViewDisplayerImpl(
     override fun showInAppMessageNow(
         inAppType: InAppType,
         inAppActionCallbacks: InAppActionCallbacks,
-        onRenderStart: () -> Unit,
+        renderTime: PausableStopwatch,
         tags: Map<String, String>?,
         extraParams: Map<String, JsonElement>,
     ) {
@@ -196,7 +200,7 @@ internal class InAppMessageViewDisplayerImpl(
             InAppTypeWrapper(
                 inAppType = inAppType,
                 inAppActionCallbacks = inAppActionCallbacks,
-                onRenderStart = onRenderStart,
+                renderTime = renderTime,
                 tags = tags,
                 extraParams = extraParams,
                 isRequestedShow = true,
@@ -208,8 +212,8 @@ internal class InAppMessageViewDisplayerImpl(
         wrapper: InAppTypeWrapper<InAppType>,
         isRestored: Boolean = false,
     ) {
+        wrapper.renderTime.resume()
         if (!isRestored) {
-            wrapper.onRenderStart()
             isActionExecuted = false
         }
         if (isRestored && tryReattachRestoredInApp(wrapper.inAppType.inAppId)) return
