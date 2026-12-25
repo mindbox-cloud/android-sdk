@@ -287,7 +287,7 @@ class InAppMapperTest {
     @Test
     fun `mapToInAppConfig maps the dynamic params loading strategy of a webview layer`() {
         val operationFields = """"operation":"Template.Personalize","body":{"revisionId":"revision-id","type":"inapps"},""" +
-            """"successCondition":{"personalizerResult.status":"Rendered"},"params":{"html":"personalizerResult.html"}"""
+            """"successCondition":{"templatePersonalization.status":"Rendered"},"params":{"html":"templatePersonalization.html"}"""
         val cases = listOf(
             """{"${'$'}type":"ByOperationLoadingStrategy","ticket":{"required":true,"timeout":"00:00:05"},$operationFields}""" to
                 InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(5_000L)),

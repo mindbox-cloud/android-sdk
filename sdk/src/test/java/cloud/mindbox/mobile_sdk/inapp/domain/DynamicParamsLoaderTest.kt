@@ -40,7 +40,7 @@ internal class DynamicParamsLoaderTest {
         DynamicParamsLoader(ticketManager, gatewayManager, { isFileCacheEnabled }, operationTimeout, fileTimeout) { configuration }
 
     private val strategy = InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(2_000L))
-    private val rendered = """{"status":"Success","personalizerResult":{"status":"Rendered","html":"<p>personal</p>"}}"""
+    private val rendered = """{"status":"Success","templatePersonalization":{"status":"Rendered","html":"<p>personal</p>"}}"""
 
     private val urlStrategy = InAppStub.getByUrlStrategy()
     private val fileUrl = urlStrategy.url
@@ -247,20 +247,20 @@ internal class DynamicParamsLoaderTest {
     fun `an answer that cannot be shown fails the load and names why without quoting the body of the answer`() = runTest {
         coEvery { ticketManager.requestTicket(any()) } returns null
         val cases = mapOf(
-            """{"status":"ValidationError","personalizerResult":{"status":"Rendered","html":"<p>personal</p>"}}""" to
+            """{"status":"ValidationError","templatePersonalization":{"status":"Rendered","html":"<p>personal</p>"}}""" to
                 "Operation Template.Personalize answered with status ValidationError",
-            """{"personalizerResult":{"status":"Rendered","html":"<p>personal</p>"}}""" to
+            """{"templatePersonalization":{"status":"Rendered","html":"<p>personal</p>"}}""" to
                 "Operation Template.Personalize answered with status null",
-            """{"status":"Success","personalizerResult":{"status":"HiddenDueToEmptyVariable","html":"<p>personal</p>"}}""" to
-                "Operation Template.Personalize answer does not meet the success condition: personalizerResult.status is not Rendered",
-            """{"status":"Success","personalizerResult":{"html":"<p>personal</p>"}}""" to
-                "Operation Template.Personalize answer does not meet the success condition: personalizerResult.status is not Rendered",
-            """{"status":"Success","personalizerResult":{"status":"Rendered","html":""}}""" to
-                "Operation Template.Personalize answer has no value at personalizerResult.html for param html",
-            """{"status":"Success","personalizerResult":{"status":"Rendered","html":null}}""" to
-                "Operation Template.Personalize answer has no value at personalizerResult.html for param html",
-            """{"status":"Success","personalizerResult":{"status":"Rendered"}}""" to
-                "Operation Template.Personalize answer has no value at personalizerResult.html for param html",
+            """{"status":"Success","templatePersonalization":{"status":"HiddenDueToEmptyVariable","html":"<p>personal</p>"}}""" to
+                "Operation Template.Personalize answer does not meet the success condition: templatePersonalization.status is not Rendered",
+            """{"status":"Success","templatePersonalization":{"html":"<p>personal</p>"}}""" to
+                "Operation Template.Personalize answer does not meet the success condition: templatePersonalization.status is not Rendered",
+            """{"status":"Success","templatePersonalization":{"status":"Rendered","html":""}}""" to
+                "Operation Template.Personalize answer has no value at templatePersonalization.html for param html",
+            """{"status":"Success","templatePersonalization":{"status":"Rendered","html":null}}""" to
+                "Operation Template.Personalize answer has no value at templatePersonalization.html for param html",
+            """{"status":"Success","templatePersonalization":{"status":"Rendered"}}""" to
+                "Operation Template.Personalize answer has no value at templatePersonalization.html for param html",
             """["not","an","object"]""" to
                 "Operation Template.Personalize answered with something other than a JSON object",
             "<html>gateway error</html>" to
@@ -373,21 +373,21 @@ internal class DynamicParamsLoaderTest {
     fun `a success condition that expects null is met by a missing or null value`() = runTest {
         coEvery { ticketManager.requestTicket(any()) } returns null
         val expectsNoError = strategy.copy(
-            successCondition = strategy.successCondition + ("personalizerResult.error" to JsonNull.INSTANCE),
+            successCondition = strategy.successCondition + ("templatePersonalization.error" to JsonNull.INSTANCE),
         )
         listOf(
-            """{"status":"Success","personalizerResult":{"status":"Rendered","html":"<p>personal</p>"}}""",
-            """{"status":"Success","personalizerResult":{"status":"Rendered","html":"<p>personal</p>","error":null}}""",
+            """{"status":"Success","templatePersonalization":{"status":"Rendered","html":"<p>personal</p>"}}""",
+            """{"status":"Success","templatePersonalization":{"status":"Rendered","html":"<p>personal</p>","error":null}}""",
         ).forEach { answer ->
             givenAnswer(answer)
 
             assertEquals(answer, DynamicParamsResult.Loaded(mapOf("html" to JsonPrimitive("<p>personal</p>"))), loader.load(expectsNoError))
         }
-        givenAnswer("""{"status":"Success","personalizerResult":{"status":"Rendered","html":"<p>personal</p>","error":"Broken"}}""")
+        givenAnswer("""{"status":"Success","templatePersonalization":{"status":"Rendered","html":"<p>personal</p>","error":"Broken"}}""")
 
         assertEquals(
             DynamicParamsResult.Failed(
-                "Operation Template.Personalize answer does not meet the success condition: personalizerResult.error is not null",
+                "Operation Template.Personalize answer does not meet the success condition: templatePersonalization.error is not null",
                 isNetworkError = false,
             ),
             loader.load(expectsNoError),

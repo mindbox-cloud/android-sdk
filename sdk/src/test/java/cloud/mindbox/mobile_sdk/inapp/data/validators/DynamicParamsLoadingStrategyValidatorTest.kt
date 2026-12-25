@@ -100,7 +100,7 @@ internal class DynamicParamsLoadingStrategyValidatorTest {
             "successCondition has a blank path" to byOperation(successCondition = json("""{" ":"Rendered"}""")),
             "params are missing" to byOperation(params = null),
             "params are empty" to byOperation(params = json("{}")),
-            "params have a blank name" to byOperation(params = json("""{"":"personalizerResult.html"}""")),
+            "params have a blank name" to byOperation(params = json("""{"":"templatePersonalization.html"}""")),
             "params have a blank path" to byOperation(params = json("""{"html":" "}""")),
             "params have a path that is not a string" to byOperation(params = json("""{"html":1}""")),
             "params have a path that is an object" to byOperation(params = json("""{"html":{"path":"a"}}""")),
@@ -116,8 +116,8 @@ internal class DynamicParamsLoadingStrategyValidatorTest {
     private fun byOperation(
         operation: String? = "Template.Personalize",
         body: JsonObject? = json("""{"revisionId":"revision-id","type":"inapps"}"""),
-        successCondition: JsonObject? = json("""{"personalizerResult.status":"Rendered"}"""),
-        params: JsonObject? = json("""{"html":"personalizerResult.html"}"""),
+        successCondition: JsonObject? = json("""{"templatePersonalization.status":"Rendered"}"""),
+        params: JsonObject? = json("""{"html":"templatePersonalization.html"}"""),
     ) = DynamicParamsLoadingStrategyDto(
         type = DynamicParamsLoadingStrategyDto.BY_OPERATION_TYPE_JSON_NAME,
         ticket = ticket,

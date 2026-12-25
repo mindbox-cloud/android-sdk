@@ -22,8 +22,8 @@ internal class InAppStub {
                 addProperty("revisionId", "revision-id")
                 addProperty("type", "inapps")
             },
-            successCondition = mapOf("personalizerResult.status" to JsonPrimitive("Rendered")),
-            params = mapOf("html" to "personalizerResult.html"),
+            successCondition = mapOf("templatePersonalization.status" to JsonPrimitive("Rendered")),
+            params = mapOf("html" to "templatePersonalization.html"),
         )
 
         fun getByUrlStrategy(

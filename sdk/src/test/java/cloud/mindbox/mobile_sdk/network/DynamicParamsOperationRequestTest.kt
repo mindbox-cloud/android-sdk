@@ -52,7 +52,7 @@ class DynamicParamsOperationRequestTest {
 
     @Test
     fun `an answer without a charset is read as utf-8`() {
-        val answer = """{"personalizerResult":{"html":"<p>Привет</p>"}}"""
+        val answer = """{"templatePersonalization":{"html":"<p>Привет</p>"}}"""
         val response = NetworkResponse(
             200,
             answer.toByteArray(Charsets.UTF_8),
@@ -69,7 +69,7 @@ class DynamicParamsOperationRequestTest {
 
     @Test
     fun `the log line of an answer carries status, time and size but neither of the bodies`() {
-        val answer = """{"personalizerResult":{"html":"<p>personal</p>"}}"""
+        val answer = """{"templatePersonalization":{"html":"<p>personal</p>"}}"""
         val response = NetworkResponse(200, answer.toByteArray(), false, 87L, emptyList())
 
         request.parseNetworkResponse(response)

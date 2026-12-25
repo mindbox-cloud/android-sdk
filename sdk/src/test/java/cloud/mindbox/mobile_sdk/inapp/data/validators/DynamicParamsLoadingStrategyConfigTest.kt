@@ -49,8 +49,8 @@ internal class DynamicParamsLoadingStrategyConfigTest {
     @Test
     fun `an in-app as the backend builds it for a strategy passes the sdk version filter and keeps its strategy`() {
         val strategy = """{"operation":"Template.Personalize","body":{"revisionId":"79238912-bd73-5f2e-aace-9410710f678a","type":"inapps"},""" +
-            """"ticket":{"required":true,"timeout":"00:00:02"},"successCondition":{"personalizerResult.status":"Rendered"},""" +
-            """"params":{"html":"personalizerResult.html"},"${'$'}type":"ByOperationLoadingStrategy"}"""
+            """"ticket":{"required":true,"timeout":"00:00:02"},"successCondition":{"templatePersonalization.status":"Rendered"},""" +
+            """"params":{"html":"templatePersonalization.html"},"${'$'}type":"ByOperationLoadingStrategy"}"""
         val layer = """{"${'$'}type":"webview","baseUrl":"https://inapp.local/popup","contentUrl":"https://inapp.local/content.html",""" +
             """"params":{"formId":"162340"},"dynamicParamsLoadingStrategy":$strategy}"""
         val config = """{"inapps":[{"id":"inapp-id","sdkVersion":{"min":14,"max":null},"targeting":{"${'$'}type":"true"},""" +
@@ -68,8 +68,8 @@ internal class DynamicParamsLoadingStrategyConfigTest {
             JsonParser.parseString("""{"revisionId":"79238912-bd73-5f2e-aace-9410710f678a","type":"inapps"}"""),
             strategyDto.body,
         )
-        assertEquals(JsonParser.parseString("""{"personalizerResult.status":"Rendered"}"""), strategyDto.successCondition)
-        assertEquals(JsonParser.parseString("""{"html":"personalizerResult.html"}"""), strategyDto.params)
+        assertEquals(JsonParser.parseString("""{"templatePersonalization.status":"Rendered"}"""), strategyDto.successCondition)
+        assertEquals(JsonParser.parseString("""{"html":"templatePersonalization.html"}"""), strategyDto.params)
         assertTrue(modalWindowValidator.isValid(modal))
     }
 
@@ -140,8 +140,8 @@ internal class DynamicParamsLoadingStrategyConfigTest {
     private fun operationFields(
         operation: String? = "\"Template.Personalize\"",
         body: String? = "{\"revisionId\":\"revision-id\",\"type\":\"inapps\"}",
-        successCondition: String? = "{\"personalizerResult.status\":\"Rendered\"}",
-        params: String? = "{\"html\":\"personalizerResult.html\"}",
+        successCondition: String? = "{\"templatePersonalization.status\":\"Rendered\"}",
+        params: String? = "{\"html\":\"templatePersonalization.html\"}",
     ): String = listOfNotNull(
         operation?.let { value -> "\"operation\":$value" },
         body?.let { value -> "\"body\":$value" },
