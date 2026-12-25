@@ -23,6 +23,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
@@ -447,5 +448,55 @@ class TicketManagerTest {
         waitFor(100L)
 
         assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `a background entry just before the request starts keeps the provider waiting for the return`() = runTest {
+        val isEntryPending = AtomicBoolean(true)
+        val manager = TicketManager(
+            resumedActivityState = { resumedActivityState },
+            backgroundEntryCount = {
+                if (isEntryPending.getAndSet(false)) goToBackground()
+                backgroundEntryCount
+            },
+            scope = { backgroundScope },
+        )
+        val calls = AtomicInteger()
+        manager.setProvider { request ->
+            calls.incrementAndGet()
+            request.resolve("ticket")
+        }
+        val result = async { manager.requestTicket(timeout) }
+        runCurrent()
+        waitFor(100L)
+        assertEquals(0, calls.get())
+
+        resumedActivityState.value = true
+
+        assertEquals("ticket", result.await().ticketOrNull())
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `an answer right after the background entry is never the result`() = runTest {
+        repeat(300) { attempt ->
+            resumedActivityState.value = true
+            val manager = ticketManager()
+            val calls = AtomicInteger()
+            manager.setProvider { request ->
+                if (calls.incrementAndGet() == 1) {
+                    goToBackground()
+                    request.resolve("dropped")
+                } else {
+                    request.resolve("fresh")
+                }
+            }
+            val result = async(Dispatchers.Default) { manager.requestTicket(timeout) }
+            awaitUntil { !resumedActivityState.value }
+            waitFor(1L)
+            resumedActivityState.value = true
+
+            assertEquals("attempt $attempt", "fresh", result.await().ticketOrNull())
+        }
     }
 }

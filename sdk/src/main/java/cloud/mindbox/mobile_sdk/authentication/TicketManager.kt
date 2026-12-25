@@ -55,7 +55,7 @@ internal class TicketManager(
             val currentProvider = provider ?: return TicketResult.NoTicket
             val result = askUntilBackground(currentProvider, timeout)
             if (result != null) return result.also { logResult(it, timeout) }
-            mindboxLogI("Ticket requested: the app went to the background, asking the provider again after the return")
+            mindboxLogI("Ticket requested: the app left the screen, asking the provider after the return")
         }
     }
 
@@ -78,6 +78,7 @@ internal class TicketManager(
     private suspend fun askUntilBackground(provider: TicketProvider, timeout: Milliseconds): TicketResult? {
         val backgroundEntries = backgroundEntryCount()
         val entriesAtStart = backgroundEntries?.value
+        if (resumedActivityState()?.value == false) return null
         return withContext(Dispatchers.Default) {
             val answer = async {
                 val result = withTimeoutOrNull(timeout.interval.milliseconds) { awaitProviderAnswer(provider) }
@@ -91,7 +92,7 @@ internal class TicketManager(
             try {
                 select {
                     background.onJoin { null }
-                    answer.onAwait { result -> result }
+                    answer.onAwait { result -> result.takeIf { backgroundEntries?.value == entriesAtStart } }
                 }
             } finally {
                 answer.cancel()
