@@ -24,7 +24,8 @@ public class TicketRequest internal constructor(
 
     /**
      * Answers the request with the [error] the app got while obtaining the ticket. The SDK proceeds without a ticket
-     * and writes the error type and message to its log. Only the first answer counts.
+     * and writes the error type and message to its log. The class name of the [error] is sent to Mindbox,
+     * its message is not. Only the first answer counts.
      */
     public fun reject(error: Throwable) {
         if (!markAnswered()) return

@@ -1,6 +1,7 @@
 package cloud.mindbox.mobile_sdk.inapp.domain
 
 import cloud.mindbox.mobile_sdk.authentication.TicketManager
+import cloud.mindbox.mobile_sdk.authentication.TicketResult
 import cloud.mindbox.mobile_sdk.inapp.domain.models.DynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.logger.mindboxLogE
 import cloud.mindbox.mobile_sdk.logger.mindboxLogI
@@ -8,6 +9,8 @@ import cloud.mindbox.mobile_sdk.managers.DbManager
 import cloud.mindbox.mobile_sdk.managers.GatewayManager
 import cloud.mindbox.mobile_sdk.models.Configuration
 import cloud.mindbox.mobile_sdk.models.Milliseconds
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
 import com.android.volley.VolleyError
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -19,7 +22,10 @@ import kotlin.time.Duration.Companion.milliseconds
 
 internal sealed interface DynamicParamsResult {
 
-    data class Loaded(val params: Map<String, JsonElement>) : DynamicParamsResult
+    data class Loaded(
+        val params: Map<String, JsonElement>,
+        val warnings: List<InAppShowWarning> = emptyList(),
+    ) : DynamicParamsResult
 
     data class Failed(val description: String, val isNetworkError: Boolean) : DynamicParamsResult
 }
@@ -50,15 +56,15 @@ internal class DynamicParamsLoader(
     private suspend fun loadByOperation(strategy: DynamicParamsLoadingStrategy.ByOperation): DynamicParamsResult =
         runCatching {
             val configuration = configurationProvider()
-            val ticket = if (strategy.withTicket) ticketManager.requestTicket(strategy.ticketTimeout) else null
+            val ticketResult = if (strategy.withTicket) ticketManager.requestTicket(strategy.ticketTimeout) else TicketResult.NoTicket
             withTimeoutOrNull(operationTimeout.interval.milliseconds) {
                 val response = gatewayManager.sendDynamicParamsOperation(
                     configuration = configuration,
                     operation = strategy.operation,
-                    body = strategy.bodyWith(ticket),
+                    body = strategy.bodyWith((ticketResult as? TicketResult.Received)?.ticket),
                     timeout = operationTimeout,
                 )
-                strategy.paramsFrom(response)
+                strategy.paramsFrom(response).withWarnings(ticketResult.warnings())
             } ?: DynamicParamsResult.Failed(
                 "Operation ${strategy.operation} did not answer within ${operationTimeout.interval} ms",
                 isNetworkError = true,
@@ -96,6 +102,18 @@ internal class DynamicParamsLoader(
             customer.addProperty(AUTHENTICATION_TICKET, ticket)
         }
         return requestBody.toString()
+    }
+
+    private fun TicketResult.warnings(): List<InAppShowWarning> = when (this) {
+        is TicketResult.ProviderFailed ->
+            listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_FAILED, details = error.javaClass.name))
+        TicketResult.Timeout -> listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT))
+        is TicketResult.Received, TicketResult.NoTicket -> emptyList()
+    }
+
+    private fun DynamicParamsResult.withWarnings(warnings: List<InAppShowWarning>): DynamicParamsResult = when (this) {
+        is DynamicParamsResult.Loaded -> copy(warnings = warnings)
+        is DynamicParamsResult.Failed -> this
     }
 
     private fun DynamicParamsLoadingStrategy.ByOperation.paramsFrom(response: String): DynamicParamsResult {

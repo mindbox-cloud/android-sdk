@@ -1,6 +1,7 @@
 package cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories
 
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
 import cloud.mindbox.mobile_sdk.models.InAppEventType
 import cloud.mindbox.mobile_sdk.models.Timestamp
 import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowError
@@ -31,7 +32,7 @@ internal interface InAppRepository {
 
     fun saveShownInApp(id: String, timeStamp: Long)
 
-    fun sendInAppShown(inAppId: String, timeToDisplay: String, tags: Map<String, String>?)
+    fun sendInAppShown(show: InAppShowData)
 
     fun sendInAppClicked(inAppId: String, tags: Map<String, String>?)
 

@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.inapp.domain.models
 
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
 import com.google.gson.JsonElement
 
 internal sealed class Layer {
@@ -32,5 +33,6 @@ internal sealed class Layer {
         val params: Map<String, String> = emptyMap(),
         val dynamicParamsLoadingStrategy: DynamicParamsLoadingStrategy? = null,
         val dynamicParams: Map<String, JsonElement>? = null,
+        val showWarnings: List<InAppShowWarning> = emptyList(),
     ) : Layer()
 }

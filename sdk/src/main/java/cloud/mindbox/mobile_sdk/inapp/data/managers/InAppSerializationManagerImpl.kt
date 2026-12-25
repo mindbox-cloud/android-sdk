@@ -3,6 +3,8 @@ package cloud.mindbox.mobile_sdk.inapp.data.managers
 import cloud.mindbox.mobile_sdk.fromJsonTyped
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppSerializationManager
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppErrorsWrapper
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
+import cloud.mindbox.mobile_sdk.millisToTimeSpan
 import cloud.mindbox.mobile_sdk.models.operation.request.InAppClickRequest
 import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowRequest
 import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowError
@@ -15,17 +17,14 @@ import com.google.gson.reflect.TypeToken
 
 internal class InAppSerializationManagerImpl(private val gson: Gson) : InAppSerializationManager {
 
-    override fun serializeToInAppShownActionString(
-        inAppId: String,
-        timeToDisplay: String,
-        tags: Map<String, String>?,
-    ): String {
+    override fun serializeToInAppShownActionString(show: InAppShowData): String {
         return loggingRunCatching("") {
             gson.toJsonTyped<InAppShowRequest>(
                 InAppShowRequest(
-                    inAppId = inAppId,
-                    timeToDisplay = timeToDisplay,
-                    tags = tags,
+                    inAppId = show.inAppId,
+                    timeToDisplay = show.timeToDisplay.interval.millisToTimeSpan(),
+                    tags = show.tags,
+                    warnings = show.warnings.takeIf { it.isNotEmpty() },
                 )
             )
         }

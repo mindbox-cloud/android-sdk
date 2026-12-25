@@ -4,6 +4,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.ShowReservation
 import cloud.mindbox.mobile_sdk.inapp.domain.models.EmbeddedPlaceEvent
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.models.ConfigVersion
 import cloud.mindbox.mobile_sdk.models.InAppEventType
@@ -45,19 +46,12 @@ internal interface InAppInteractor {
 
     suspend fun processEventAndConfig(): Flow<Pair<InApp, Milliseconds>>
 
-    fun saveShownInApp(
-        id: String,
-        timeStamp: Long,
-        timeToDisplay: String,
-        tags: Map<String, String>?
-    )
+    fun saveShownInApp(show: InAppShowData, timeStamp: Long)
 
     fun recordBlockShow(
         placeSystemName: PlaceKey,
-        inAppId: String,
+        show: InAppShowData,
         frequency: Frequency,
-        timeToDisplay: Milliseconds,
-        tags: Map<String, String>?,
         sessionEpoch: SessionEpoch,
     ): Boolean
 

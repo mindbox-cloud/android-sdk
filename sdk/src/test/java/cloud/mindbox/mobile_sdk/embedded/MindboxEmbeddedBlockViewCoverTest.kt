@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import com.google.gson.JsonElement
 import android.animation.Animator
 import android.animation.ValueAnimator
@@ -11,7 +12,6 @@ import android.view.View.MeasureSpec
 import android.widget.FrameLayout
 import cloud.mindbox.mobile_sdk.embedded.webview.DataPushOutcome
 import cloud.mindbox.mobile_sdk.embedded.webview.EmbeddedUpdatableContentProvider
-import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.models.InAppStub
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.models.SessionEpoch
@@ -84,7 +84,7 @@ class MindboxEmbeddedBlockViewCoverTest {
 
         override var onRendersNothing: (() -> Unit)? = null
 
-        override fun refreshMetricsSnapshot(frequency: Frequency, tags: Map<String, String>?) = Unit
+        override fun refreshMetricsSnapshot(content: InAppType.Embedded) = Unit
 
         fun render() {
             hasRenderedLastData = true

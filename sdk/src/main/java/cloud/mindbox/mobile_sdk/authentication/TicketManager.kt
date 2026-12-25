@@ -6,17 +6,36 @@ import cloud.mindbox.mobile_sdk.models.Milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
 
+internal sealed interface TicketResult {
+
+    class Received(val ticket: String) : TicketResult
+
+    data object NoTicket : TicketResult
+
+    data object Timeout : TicketResult
+
+    class ProviderFailed(val error: Throwable) : TicketResult
+}
+
 internal class TicketManager(
     private val resumedActivityState: () -> StateFlow<Boolean>?,
+    private val backgroundEntryCount: () -> StateFlow<Int>?,
     private val scope: () -> CoroutineScope,
 ) {
+
+    private companion object {
+        const val BACKGROUND_ENTRY_WAIT_MS = 1_000L
+    }
 
     @Volatile
     private var provider: TicketProvider? = null
@@ -26,23 +45,27 @@ internal class TicketManager(
         mindboxLogI("Ticket provider set")
     }
 
-    suspend fun requestTicket(timeout: Milliseconds): String? {
+    suspend fun requestTicket(timeout: Milliseconds): TicketResult {
         if (provider == null) {
             mindboxLogI("Ticket requested: no ticket provider")
-            return null
+            return TicketResult.NoTicket
         }
-        awaitResumedActivity()
-        val currentProvider = provider ?: return null
-        val result = withContext(Dispatchers.Default) {
-            withTimeoutOrNull(timeout.interval.milliseconds) { awaitProviderAnswer(currentProvider) }
-        } ?: TicketRequestResult.Timeout
+        while (true) {
+            awaitResumedActivity()
+            val currentProvider = provider ?: return TicketResult.NoTicket
+            val result = askUntilBackground(currentProvider, timeout)
+            if (result != null) return result.also { logResult(it, timeout) }
+            mindboxLogI("Ticket requested: the app left the screen, asking the provider after the return")
+        }
+    }
+
+    private fun logResult(result: TicketResult, timeout: Milliseconds) {
         when (result) {
-            is TicketRequestResult.Received -> mindboxLogI("Ticket requested: provider returned a ticket")
-            TicketRequestResult.NoTicket -> mindboxLogI("Ticket requested: provider returned no ticket")
-            TicketRequestResult.Timeout -> mindboxLogW("Ticket requested: provider did not answer in ${timeout.interval} ms")
-            is TicketRequestResult.ProviderFailed -> mindboxLogW("Ticket requested: provider failed with ${result.error}")
+            is TicketResult.Received -> mindboxLogI("Ticket requested: provider returned a ticket")
+            TicketResult.NoTicket -> mindboxLogI("Ticket requested: provider returned no ticket")
+            TicketResult.Timeout -> mindboxLogW("Ticket requested: provider did not answer in ${timeout.interval} ms")
+            is TicketResult.ProviderFailed -> mindboxLogW("Ticket requested: provider failed with ${result.error.describe()}")
         }
-        return (result as? TicketRequestResult.Received)?.ticket
     }
 
     private suspend fun awaitResumedActivity() {
@@ -52,36 +75,59 @@ internal class TicketManager(
         resumed.first { isResumed -> isResumed }
     }
 
-    private suspend fun awaitProviderAnswer(provider: TicketProvider): TicketRequestResult {
-        val answer = CompletableDeferred<TicketRequestResult>()
-        val completeAnswer = { result: TicketRequestResult ->
+    private suspend fun askUntilBackground(provider: TicketProvider, timeout: Milliseconds): TicketResult? {
+        val backgroundEntries = backgroundEntryCount()
+        val entriesAtStart = backgroundEntries?.value
+        if (resumedActivityState()?.value == false) return null
+        return withContext(Dispatchers.Default) {
+            val answer = async {
+                val result = withTimeoutOrNull(timeout.interval.milliseconds) { awaitProviderAnswer(provider) }
+                    ?: TicketResult.Timeout
+                if (result is TicketResult.Timeout || result is TicketResult.ProviderFailed) awaitPossibleBackgroundEntry()
+                result
+            }
+            val background = launch {
+                backgroundEntries?.first { entries -> entries != entriesAtStart } ?: awaitCancellation()
+            }
+            try {
+                select {
+                    background.onJoin { null }
+                    answer.onAwait { result -> result.takeIf { backgroundEntries?.value == entriesAtStart } }
+                }
+            } finally {
+                answer.cancel()
+                background.cancel()
+            }
+        }
+    }
+
+    private suspend fun awaitPossibleBackgroundEntry() {
+        val resumed = resumedActivityState() ?: return
+        if (resumed.value) return
+        mindboxLogI("Ticket requested: no ticket and no resumed activity, checking whether the app is going to the background")
+        withTimeoutOrNull(BACKGROUND_ENTRY_WAIT_MS.milliseconds) { resumed.first { isResumed -> isResumed } }
+    }
+
+    private suspend fun awaitProviderAnswer(provider: TicketProvider): TicketResult {
+        val answer = CompletableDeferred<TicketResult>()
+        val completeAnswer = { result: TicketResult ->
             if (!answer.complete(result)) {
                 mindboxLogW("Ticket provider answered after the request ended, the answer is ignored")
             }
         }
         val request = TicketRequest(
-            onResult = { ticket -> completeAnswer(ticket?.let(TicketRequestResult::Received) ?: TicketRequestResult.NoTicket) },
-            onError = { error -> completeAnswer(TicketRequestResult.ProviderFailed(error.describe())) },
+            onResult = { ticket -> completeAnswer(ticket?.let(TicketResult::Received) ?: TicketResult.NoTicket) },
+            onError = { error -> completeAnswer(TicketResult.ProviderFailed(error)) },
         )
         scope().launch(Dispatchers.IO) {
             runCatching { provider.requestTicket(request) }
-                .onFailure { error -> answer.complete(TicketRequestResult.ProviderFailed(error.describe())) }
+                .onFailure { error -> answer.complete(TicketResult.ProviderFailed(error)) }
         }
         return try {
             answer.await()
         } finally {
             answer.cancel()
         }
-    }
-
-    private sealed class TicketRequestResult {
-        class Received(val ticket: String) : TicketRequestResult()
-
-        data object NoTicket : TicketRequestResult()
-
-        data object Timeout : TicketRequestResult()
-
-        class ProviderFailed(val error: String) : TicketRequestResult()
     }
 
     private fun Throwable.describe(): String = message?.let { "${javaClass.simpleName}: $it" } ?: javaClass.simpleName

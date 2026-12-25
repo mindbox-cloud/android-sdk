@@ -1,5 +1,10 @@
 package cloud.mindbox.mobile_sdk.inapp.data.managers
 
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
+import cloud.mindbox.mobile_sdk.models.Milliseconds
+import com.google.gson.JsonParser
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppSerializationManager
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppErrorsWrapper
 import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
@@ -11,6 +16,7 @@ import com.google.gson.reflect.TypeToken
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -122,25 +128,51 @@ internal class InAppSerializationManagerTest {
         assertEquals("", actualResult)
     }
 
+    private val show get() = InAppShowData(inAppId, Milliseconds(225L), tags = null, warnings = emptyList())
+
     @Test
     fun `serializeToInAppShownString returns JSON with inAppId timeToDisplay and tags`() {
-        val timeToDisplay = "0:00:00:00.2250000"
         val tags = mapOf("layer" to "webView", "type" to "onboarding")
-        val actualResult = inAppSerializationManager.serializeToInAppShownActionString(inAppId, timeToDisplay, tags)
+        val actualResult = inAppSerializationManager.serializeToInAppShownActionString(show.copy(tags = tags))
         val parsed = gson.fromJson(actualResult, InAppShowRequest::class.java)
         assertEquals(inAppId, parsed.inAppId)
-        assertEquals(timeToDisplay, parsed.timeToDisplay)
+        assertEquals("00:00:00.2250000", parsed.timeToDisplay)
         assertEquals(tags, parsed.tags)
     }
 
     @Test
     fun `serializeToInAppShownString omits tags when null`() {
-        val timeToDisplay = "0:00:00:00.2250000"
-        val actualResult = inAppSerializationManager.serializeToInAppShownActionString(inAppId, timeToDisplay, null)
+        val actualResult = inAppSerializationManager.serializeToInAppShownActionString(show)
         val parsed = gson.fromJson(actualResult, InAppShowRequest::class.java)
         assertEquals(inAppId, parsed.inAppId)
-        assertEquals(timeToDisplay, parsed.timeToDisplay)
+        assertEquals("00:00:00.2250000", parsed.timeToDisplay)
         assertNull(parsed.tags)
+    }
+
+    @Test
+    fun `serializeToInAppShownString writes each warning as its reason and details, leaving out empty details`() {
+        val actualResult = inAppSerializationManager.serializeToInAppShownActionString(
+            show.copy(
+                warnings = listOf(
+                    InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_FAILED, "java.net.SocketTimeoutException"),
+                    InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT),
+                ),
+            ),
+        )
+
+        assertEquals(
+            JsonParser.parseString(
+                """[{"reason":"ticket_provider_failed","details":"java.net.SocketTimeoutException"},{"reason":"ticket_provider_timeout"}]"""
+            ),
+            JsonParser.parseString(actualResult).asJsonObject.get("warnings"),
+        )
+    }
+
+    @Test
+    fun `serializeToInAppShownString has no warnings field when there are none`() {
+        val actualResult = inAppSerializationManager.serializeToInAppShownActionString(show)
+
+        assertFalse(JsonParser.parseString(actualResult).asJsonObject.has("warnings"))
     }
 
     @Test
@@ -148,7 +180,7 @@ internal class InAppSerializationManagerTest {
         val gson: Gson = mockk()
         every { gson.toJson(any(), any<Class<*>>()) } throws Error("errorMessage")
         inAppSerializationManager = InAppSerializationManagerImpl(gson)
-        val actualResult = inAppSerializationManager.serializeToInAppShownActionString(inAppId, "0:00:00:00.2250000", null)
+        val actualResult = inAppSerializationManager.serializeToInAppShownActionString(show)
         assertEquals("", actualResult)
     }
 

@@ -1,6 +1,10 @@
 package cloud.mindbox.mobile_sdk.embedded.webview
 
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
 import cloud.mindbox.mobile_sdk.utils.setMindboxScope
+import io.mockk.MockKMatcherScope
 import kotlinx.coroutines.SupervisorJob
 import android.app.Activity
 import android.app.Application
@@ -444,35 +448,35 @@ class EmbeddedBlockWebViewHolderTest {
 
     @Test
     fun `contentRendered with positive count switches state to Ready and counts the show`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
 
         await { states.lastOrNull() == EmbeddedBlockState.Ready }
         assertTrue(holder.contentView != null)
-        verify(timeout = 5_000L) { inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), any()) }
+        verify(timeout = 5_000L) { inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), any()) }
     }
 
     @Test
     fun `contentRendered off screen waits for the block to return before counting the show`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         holder.pause()
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
         await { lastOutgoingMessage()?.get("action")?.asString == "contentRendered" }
 
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
 
         holder.start()
 
-        verify(exactly = 1, timeout = 5_000L) { inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), any()) }
+        verify(exactly = 1, timeout = 5_000L) { inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), any()) }
     }
 
     @Test
     fun `a show whose recording died with the sdk scope is retried when the block returns`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         val originalScope = Mindbox.mindboxScope
         try {
             startAndAwaitPageLoad()
@@ -481,7 +485,7 @@ class EmbeddedBlockWebViewHolderTest {
             elapsed = 1_000L
             postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
             await { lastOutgoingMessage()?.get("action")?.asString == "contentRendered" }
-            verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
 
             setMindboxScope(originalScope)
             elapsed = 61_000L
@@ -489,7 +493,7 @@ class EmbeddedBlockWebViewHolderTest {
             holder.start()
 
             verify(exactly = 1, timeout = 5_000L) {
-                inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(1_000L), any(), any())
+                inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(1_000L)), any(), any())
             }
         } finally {
             setMindboxScope(originalScope)
@@ -498,7 +502,7 @@ class EmbeddedBlockWebViewHolderTest {
 
     @Test
     fun `a page that reports itself again after a data push keeps the time of its first render`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         val originalScope = Mindbox.mindboxScope
         try {
             startAndAwaitPageLoad()
@@ -513,7 +517,7 @@ class EmbeddedBlockWebViewHolderTest {
             postFromPage(request(action = "contentRendered", payload = """{"count":3}""", id = "req-2"))
 
             verify(exactly = 1, timeout = 5_000L) {
-                inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(1_000L), any(), any())
+                inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(1_000L)), any(), any())
             }
         } finally {
             setMindboxScope(originalScope)
@@ -522,94 +526,137 @@ class EmbeddedBlockWebViewHolderTest {
 
     @Test
     fun `contentRendered with zero count switches state to Empty and reports nothing`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         postFromPage(request(action = "contentRendered", payload = """{"count":0}"""))
 
         await { states.lastOrNull() == EmbeddedBlockState.Empty }
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
     }
 
     @Test
     fun `contentRendered without a readable count fails the block and refuses the page`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         postFromPage(request(action = "contentRendered", payload = """{"count":"many"}"""))
 
         await { states.lastOrNull() == EmbeddedBlockState.Failed(MindboxEmbeddedBlockFailReason.INTERNAL_ERROR) }
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
         assertEquals("error", lastOutgoingMessage()!!.get("type").asString)
         assertEquals("invalid_payload", lastOutgoingPayload()!!.get("error").asString)
     }
 
     @Test
     fun `contentRendered with a negative count fails the block instead of passing for empty`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         postFromPage(request(action = "contentRendered", payload = """{"count":-1}"""))
 
         await { states.lastOrNull() == EmbeddedBlockState.Failed(MindboxEmbeddedBlockFailReason.INTERNAL_ERROR) }
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
         assertEquals("error", lastOutgoingMessage()!!.get("type").asString)
         assertEquals("invalid_payload", lastOutgoingPayload()!!.get("error").asString)
     }
 
     @Test
     fun `contentRendered with a fractional count is refused rather than rounded`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         postFromPage(request(action = "contentRendered", payload = """{"count":2.5}"""))
 
         await { states.lastOrNull() == EmbeddedBlockState.Failed(MindboxEmbeddedBlockFailReason.INTERNAL_ERROR) }
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
         assertEquals("error", lastOutgoingMessage()!!.get("type").asString)
         assertEquals("invalid_payload", lastOutgoingPayload()!!.get("error").asString)
     }
 
     @Test
     fun `contentRendered with a whole double count is a valid report`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         postFromPage(request(action = "contentRendered", payload = """{"count":3.0}"""))
 
         await { states.lastOrNull() == EmbeddedBlockState.Ready }
-        verify(timeout = 5_000L) { inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), any()) }
+        verify(timeout = 5_000L) { inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), any()) }
     }
 
     @Test
     fun `the show is accounted with the refreshed snapshot`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         val refreshed = Frequency(Frequency.Delay.OneTimePerSession)
-        holder.refreshMetricsSnapshot(refreshed, mapOf("k" to "v"))
+        holder.refreshMetricsSnapshot(InAppStub.getEmbedded().copy(frequency = refreshed, tags = mapOf("k" to "v")))
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", refreshed, any(), any(), any())
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), refreshed, any())
         }
     }
 
     @Test
+    fun `the show carries the warnings of the data the page was built with`() {
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
+        holder.release()
+        states.clear()
+        holder = blockOn(application, layer = InAppStub.getEmbeddedWebViewLayer().copy(showWarnings = ticketTimeout))
+        startAndAwaitPageLoad()
+
+        postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
+
+        verify(exactly = 1, timeout = 5_000L) {
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(warnings = ticketTimeout), any(), any())
+        }
+    }
+
+    @Test
+    fun `the show of a new session carries the warnings of that session's data`() {
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
+        renderAndCountTheFirstShow()
+
+        holder.refreshMetricsSnapshot(
+            InAppStub.getEmbedded().copy(layers = listOf(InAppStub.getEmbeddedWebViewLayer().copy(showWarnings = ticketTimeout)))
+        )
+        holder.refreshForSession(mapOf("items" to "[]"), sessionEpoch = SessionEpoch(1L), selectionTime = Milliseconds(0L)) {}
+        answerThePush()
+        postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-refresh"))
+
+        verify(exactly = 1, timeout = 5_000L) {
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(warnings = ticketTimeout), any(), SessionEpoch(1L))
+        }
+    }
+
+    private val ticketTimeout = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT))
+
+    private fun MockKMatcherScope.blockShow(
+        timeToDisplay: Milliseconds? = null,
+        warnings: List<InAppShowWarning> = emptyList(),
+    ): InAppShowData = match { show ->
+        show.inAppId == "embedded-id" &&
+            show.warnings == warnings &&
+            (timeToDisplay == null || show.timeToDisplay == timeToDisplay)
+    }
+
+    @Test
     fun `the show is reported once per content instance`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
         await { states.lastOrNull() == EmbeddedBlockState.Ready }
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
 
-        verify(exactly = 1, timeout = 5_000L) { inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), any()) }
+        verify(exactly = 1, timeout = 5_000L) { inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), any()) }
     }
 
     @Test
     fun `a repeated contentRendered with a zero count does not un-show a shown block`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
         await { states.lastOrNull() == EmbeddedBlockState.Ready }
@@ -623,7 +670,7 @@ class EmbeddedBlockWebViewHolderTest {
 
     @Test
     fun `a repeated contentRendered without a readable count is ignored once the block is shown`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
         await { states.lastOrNull() == EmbeddedBlockState.Ready }
@@ -653,7 +700,7 @@ class EmbeddedBlockWebViewHolderTest {
 
     @Test
     fun `showInApp is answered with success only once the window is on screen`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         givenShowPathCapturesOutcome()
         startAndAwaitPageLoad()
 
@@ -668,12 +715,12 @@ class EmbeddedBlockWebViewHolderTest {
 
         assertEquals("response", lastOutgoingMessage()?.get("type")?.asString)
         assertTrue(lastOutgoingPayload()!!.get("success").asBoolean)
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
     }
 
     @Test
     fun `showInApp from a page whose block withholds its show opens what the user taps`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         givenShowPathCapturesOutcome()
         startAndAwaitPageLoad()
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
@@ -1356,7 +1403,7 @@ class EmbeddedBlockWebViewHolderTest {
 
     @Test
     fun `a refusal off screen is held until the block comes back`() {
-        coEvery { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        coEvery { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
 
         holder.pause()
@@ -1400,7 +1447,7 @@ class EmbeddedBlockWebViewHolderTest {
 
     @Test
     fun `the counted show is the selection time plus the time on screen, not the time off screen`() {
-        coEvery { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        coEvery { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         rebuildHolder(selectionTime = Milliseconds(2_000L))
         startAndAwaitPageLoad()
 
@@ -1412,13 +1459,13 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
 
         coVerify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(3_000L), any(), any())
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(3_000L)), any(), any())
         }
     }
 
     @Test
     fun `a page that rendered off screen reports every stretch on screen before the render`() {
-        coEvery { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        coEvery { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         rebuildHolder(selectionTime = Milliseconds(2_000L))
         startAndAwaitPageLoad()
 
@@ -1434,13 +1481,13 @@ class EmbeddedBlockWebViewHolderTest {
         holder.start()
 
         coVerify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(3_000L), any(), any())
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(3_000L)), any(), any())
         }
     }
 
     @Test
     fun `a page counts nothing before the block first starts it`() {
-        coEvery { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        coEvery { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         rebuildHolder(selectionTime = Milliseconds(300L))
 
         elapsed = 20_000L
@@ -1449,7 +1496,7 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
 
         coVerify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(800L), any(), any())
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(800L)), any(), any())
         }
     }
 
@@ -1519,12 +1566,12 @@ class EmbeddedBlockWebViewHolderTest {
     }
 
     private fun renderAndCountTheFirstShow() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
         await { states.lastOrNull() == EmbeddedBlockState.Ready }
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(0L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(0L))
         }
     }
 
@@ -1552,7 +1599,7 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-refresh"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(1L))
         }
     }
 
@@ -1575,7 +1622,7 @@ class EmbeddedBlockWebViewHolderTest {
             holder.pause()
             holder.start()
             letTheShowRecordingSettle()
-            verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), SessionEpoch(1L)) }
+            verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), SessionEpoch(1L)) }
 
             holder.refreshForSession(mapOf("items" to "[]"), sessionEpoch = SessionEpoch(1L), selectionTime = Milliseconds(0L)) {}
             assertFalse(holder.isDataPushAbandoned)
@@ -1583,7 +1630,7 @@ class EmbeddedBlockWebViewHolderTest {
             postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-refresh"))
 
             verify(exactly = 1, timeout = 5_000L) {
-                inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(1L))
+                inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(1L))
             }
             assertEquals(listOf(DataPushOutcome.ABANDONED), outcomes)
         } finally {
@@ -1601,10 +1648,10 @@ class EmbeddedBlockWebViewHolderTest {
         holder.start()
 
         letTheShowRecordingSettle()
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), SessionEpoch(1L)) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), SessionEpoch(1L)) }
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-refresh"))
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(1L))
         }
     }
 
@@ -1619,7 +1666,7 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-refresh"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(650L), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(650L)), any(), SessionEpoch(1L))
         }
     }
 
@@ -1634,22 +1681,22 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-refresh"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(60_400L), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(60_400L)), any(), SessionEpoch(1L))
         }
     }
 
     @Test
     fun `a page built for a new session counts that session's show on its own first render`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         holder.confirmForSession(SessionEpoch(1L))
         startAndAwaitPageLoad()
 
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(1L))
         }
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), SessionEpoch(0L)) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), SessionEpoch(0L)) }
     }
 
     @Test
@@ -1685,7 +1732,7 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-refresh"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(600L), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(600L)), any(), SessionEpoch(1L))
         }
     }
 
@@ -1703,7 +1750,7 @@ class EmbeddedBlockWebViewHolderTest {
         holder.start()
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(400L), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(400L)), any(), SessionEpoch(1L))
         }
     }
 
@@ -1717,12 +1764,12 @@ class EmbeddedBlockWebViewHolderTest {
         await { lastOutgoingMessage()?.get("id")?.asString == "after-refresh" }
 
         letTheShowRecordingSettle()
-        verify(exactly = 1) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 1) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
     }
 
     @Test
     fun `a page refreshed for a new session from inside its first render counts only the new session's show`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         var isRefreshed = false
         holder.onStateChange = { state ->
             states.add(state)
@@ -1745,14 +1792,14 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":3}""", id = "after-refresh"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(1L))
         }
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), SessionEpoch(0L)) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), SessionEpoch(0L)) }
     }
 
     @Test
     fun `a page still loading when a new session picks it again counts that session's show from its answer, the rest of its load included`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         rebuildHolder(selectionTime = Milliseconds(2_000L))
         startAndAwaitPageLoad()
         elapsed = 1_000L
@@ -1766,10 +1813,10 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":1}""", id = "after-refresh"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(2_750L), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(2_750L)), any(), SessionEpoch(1L))
         }
         letTheShowRecordingSettle()
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), SessionEpoch(0L)) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), SessionEpoch(0L)) }
     }
 
     @Test
@@ -1782,12 +1829,12 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-refresh"))
         await { lastOutgoingMessage()?.get("id")?.asString == "after-refresh" }
         letTheShowRecordingSettle()
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), SessionEpoch(1L)) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), SessionEpoch(1L)) }
 
         holder.withholdShow(false)
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(1L))
         }
     }
 
@@ -1814,9 +1861,9 @@ class EmbeddedBlockWebViewHolderTest {
             featureToggleManager = mockk(relaxed = true),
         )
         val recorded = ConcurrentLinkedQueue<Pair<SessionEpoch, Boolean>>()
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } answers {
-            sessionInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), secondArg(), thirdArg(), Milliseconds(0L), arg(4), SessionEpoch(arg(5)))
-                .also { isSent -> recorded.add(SessionEpoch(arg(5)) to isSent) }
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } answers {
+            sessionInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), secondArg(), thirdArg(), SessionEpoch(arg(3)))
+                .also { isSent -> recorded.add(SessionEpoch(arg(3)) to isSent) }
         }
         startAndAwaitPageLoad()
         holder.pause()
@@ -1836,7 +1883,7 @@ class EmbeddedBlockWebViewHolderTest {
         await { recorded.size == 2 }
 
         assertEquals(listOf(SessionEpoch(0L) to false, SessionEpoch(1L) to true), recorded.toList())
-        verify(exactly = 1) { inAppRepository.sendInAppShown("embedded-id", any(), any()) }
+        verify(exactly = 1) { inAppRepository.sendInAppShown(match { show -> show.inAppId == "embedded-id" }) }
     }
 
     @Test
@@ -1845,8 +1892,8 @@ class EmbeddedBlockWebViewHolderTest {
         every { inAppInteractor.returnCheckPending } returns MutableStateFlow(true)
         coEvery { inAppInteractor.awaitReturnChecked() } coAnswers { returnChecked.await() }
         val recordedSessions = ConcurrentLinkedQueue<SessionEpoch>()
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } answers {
-            recordedSessions.add(SessionEpoch(arg(5)))
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } answers {
+            recordedSessions.add(SessionEpoch(arg(3)))
             true
         }
         startAndAwaitPageLoad()
@@ -1855,13 +1902,13 @@ class EmbeddedBlockWebViewHolderTest {
         await { states.lastOrNull() == EmbeddedBlockState.Ready }
         letTheShowRecordingSettle()
 
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
 
         returnChecked.complete(Unit)
 
         await { recordedSessions.isNotEmpty() }
         verify(exactly = 1) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(0L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(0L))
         }
     }
 
@@ -1876,8 +1923,8 @@ class EmbeddedBlockWebViewHolderTest {
             returnChecked.await()
         }
         val recordedSessions = ConcurrentLinkedQueue<SessionEpoch>()
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } answers {
-            recordedSessions.add(SessionEpoch(arg(5)))
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } answers {
+            recordedSessions.add(SessionEpoch(arg(3)))
             true
         }
         startAndAwaitPageLoad()
@@ -1890,13 +1937,13 @@ class EmbeddedBlockWebViewHolderTest {
         returnChecked.complete(Unit)
         letTheShowRecordingSettle()
 
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
 
         holder.withholdShow(false)
 
         await { recordedSessions.isNotEmpty() }
         verify(exactly = 1) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(0L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(0L))
         }
     }
 
@@ -1914,12 +1961,12 @@ class EmbeddedBlockWebViewHolderTest {
         holder.withholdShow(false)
         letTheShowRecordingSettle()
 
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), SessionEpoch(1L)) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), SessionEpoch(1L)) }
 
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-resend"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(1L))
         }
     }
 
@@ -1939,7 +1986,7 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "after-resend"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), Milliseconds(750L), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(Milliseconds(750L)), any(), SessionEpoch(1L))
         }
     }
 
@@ -1984,7 +2031,7 @@ class EmbeddedBlockWebViewHolderTest {
         assertTrue(holder.contentView != null)
         assertTrue(holder.rendersNothing)
         assertEquals("response", lastOutgoingMessage()!!.get("type").asString)
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), SessionEpoch(1L)) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), SessionEpoch(1L)) }
     }
 
     @Test
@@ -2009,14 +2056,14 @@ class EmbeddedBlockWebViewHolderTest {
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "refilled"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(1L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(1L))
         }
         assertFalse(holder.rendersNothing)
     }
 
     @Test
     fun `a show the place lets go while the page renders nothing waits until the page renders content`() {
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } returns true
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } returns true
         startAndAwaitPageLoad()
         holder.withholdShow(true)
         postFromPage(request(action = "contentRendered", payload = """{"count":3}"""))
@@ -2026,12 +2073,12 @@ class EmbeddedBlockWebViewHolderTest {
         holder.withholdShow(false)
         letTheShowRecordingSettle()
 
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
 
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "refilled"))
 
         verify(exactly = 1, timeout = 5_000L) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(0L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(0L))
         }
     }
 
@@ -2046,8 +2093,8 @@ class EmbeddedBlockWebViewHolderTest {
             returnChecked.await()
         }
         val recordedSessions = ConcurrentLinkedQueue<SessionEpoch>()
-        every { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) } answers {
-            recordedSessions.add(SessionEpoch(arg(5)))
+        every { inAppInteractor.recordBlockShow(any(), any(), any(), any()) } answers {
+            recordedSessions.add(SessionEpoch(arg(3)))
             true
         }
         startAndAwaitPageLoad()
@@ -2060,13 +2107,13 @@ class EmbeddedBlockWebViewHolderTest {
         returnChecked.complete(Unit)
         letTheShowRecordingSettle()
 
-        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppInteractor.recordBlockShow(any(), any(), any(), any()) }
 
         postFromPage(request(action = "contentRendered", payload = """{"count":2}""", id = "refilled"))
 
         await { recordedSessions.isNotEmpty() }
         verify(exactly = 1) {
-            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), "embedded-id", any(), any(), any(), SessionEpoch(0L))
+            inAppInteractor.recordBlockShow(PlaceKey.of("main-screen-top"), blockShow(), any(), SessionEpoch(0L))
         }
     }
 }
