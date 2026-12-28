@@ -26,10 +26,10 @@ import cloud.mindbox.mobile_sdk.models.toTimestamp
 import cloud.mindbox.mobile_sdk.pushes.handler.MessageHandlingState
 import cloud.mindbox.mobile_sdk.pushes.handler.MindboxMessageHandler
 import cloud.mindbox.mobile_sdk.pushes.handler.image.ImageRetryStrategy
-import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageLoaderDefault
 import cloud.mindbox.mobile_sdk.pushes.handler.image.PushImage
 import cloud.mindbox.mobile_sdk.pushes.handler.image.PushImageFileStore
 import cloud.mindbox.mobile_sdk.pushes.handler.image.canSystemAnimatePushImage
+import cloud.mindbox.mobile_sdk.pushes.handler.image.loadPushImage
 import cloud.mindbox.mobile_sdk.putMindboxPushButtonExtras
 import cloud.mindbox.mobile_sdk.services.BackgroundWorkManager
 import cloud.mindbox.mobile_sdk.utils.*
@@ -170,15 +170,11 @@ internal object PushNotificationManager {
                         log = "Image loading started, imageLoader=$imageLoader",
                     ),
                 )
-                val pushImage = if (imageLoader is MindboxImageLoaderDefault) {
-                    imageLoader.loadPushImage(context = context, message = remoteMessage)
-                } else {
-                    imageLoader.onLoadImage(
-                        context = context,
-                        message = remoteMessage,
-                        state = state,
-                    )?.let(::PushImage)
-                }
+                val pushImage = imageLoader.loadPushImage(
+                    context = context,
+                    message = remoteMessage,
+                    state = state,
+                )
                 this@PushNotificationManager.mindboxLogI(
                     message = buildLogMessage(
                         message = remoteMessage,
