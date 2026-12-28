@@ -60,7 +60,7 @@ internal class PushNotificationManagerPushImageTest {
     @Test
     fun `a gif push deletes the gif of a push that is long gone`() = runTest {
         val twoHoursAgo = System.currentTimeMillis() - 7_200_000L
-        val oldGif = PushImageFileStore.save(context, "GIF89a".byteInputStream()).apply { setLastModified(twoHoursAgo) }
+        val oldGif = PushImageFileStore.save(context, "GIF89a".byteInputStream(), "gif").apply { setLastModified(twoHoursAgo) }
 
         notificationOfGifPush()
 

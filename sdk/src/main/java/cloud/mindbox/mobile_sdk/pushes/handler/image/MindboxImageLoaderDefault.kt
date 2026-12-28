@@ -42,8 +42,6 @@ internal class MindboxImageLoaderDefault(
     companion object {
 
         private const val IMAGE_CONNECTION_TIMEOUT = 30_000
-        private val GIF_SIGNATURES = setOf("GIF87a", "GIF89a")
-        private const val GIF_SIGNATURE_LENGTH = 6
     }
 
     override fun onLoadImage(
@@ -61,13 +59,10 @@ internal class MindboxImageLoaderDefault(
         val deadline = TimeSource.Monotonic.markNow() + animationDeadline.interval.milliseconds
         val connection = openConnection(message) ?: return null
         return connection.getInputStream().buffered().use { input ->
-            val isAnimatedImage = canSystemAnimatePushImage && runCatching { input.startsWithGifSignature() }
-                .onFailure { MindboxLoggerImpl.w(this, "The image broke off in its first bytes, the push goes without it", it) }
-                .getOrElse { return@use null }
-            if (isAnimatedImage) {
-                loadAnimatedImage(context, message, connection, input, deadline)
+            if (canSystemAnimatePushImage) {
+                loadPossiblyAnimatedImage(context, message, connection, input, deadline)
             } else {
-                BitmapFactory.decodeStream(input)?.let(::PushImage)
+                loadStillImage(input)
             }
         }.also { MindboxLoggerImpl.d(this, "Image successfully decoded, image=$it") }
     }
@@ -89,24 +84,39 @@ internal class MindboxImageLoaderDefault(
         }
     }
 
+    private fun loadStillImage(input: InputStream): PushImage? = BitmapFactory.decodeStream(input)?.let(::PushImage)
+
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun loadAnimatedImage(
+    private fun loadPossiblyAnimatedImage(
         context: Context,
         message: MindboxRemoteMessage,
         connection: URLConnection,
-        input: InputStream,
+        input: BufferedInputStream,
         deadline: TimeMark,
     ): PushImage? {
+        val header = runCatching { input.peekHeader() }
+            .onFailure { MindboxLoggerImpl.w(this, "The image broke off in its first bytes, the push goes without it", it) }
+            .getOrNull() ?: return null
+        val format = AnimatedImageFormat.fromHeader(header) ?: return loadStillImage(input)
         val recording = RecordingInputStream(input, limit = PushImageFileStore.MAX_BYTES + 1)
-        val firstFrame = BitmapFactory.decodeStream(recording) ?: return null
+        val firstFrame = when (format) {
+            AnimatedImageFormat.GIF -> BitmapFactory.decodeStream(recording)
+            AnimatedImageFormat.WEBP -> {
+                val image = recording.readWebpToEndOfFirstFrame(PushImageFileStore.MAX_BYTES)
+                    ?: return loadStillImage(recording.replay())
+                BitmapFactory.decodeStream(image.inputStream())
+            }
+        } ?: return null
         val animatedImageUri = runCatching {
-            val downloaded = connection.disconnectingAt(deadline) { PushImageFileStore.save(context, recording.replay()) }
-            val file = fitIntoPush(context, message, firstFrame, downloaded)
+            val downloaded = connection.disconnectingAt(deadline) {
+                PushImageFileStore.save(context, recording.replay(), format.fileExtension)
+            }
+            val file = fitIntoPush(context, message, format, firstFrame, downloaded)
             runCatching {
                 file.requireSystemAnimates()
                 PushImageFileStore.uriFor(context, file)
             }.onFailure { file.delete() }.getOrThrow()
-        }.onFailure { MindboxLoggerImpl.w(this, "GIF does not animate, the push shows its first frame", it) }
+        }.onFailure { MindboxLoggerImpl.w(this, "$format does not animate, the push shows its first frame", it) }
         return PushImage(bitmap = firstFrame, animatedImageUri = animatedImageUri.getOrNull())
     }
 
@@ -121,21 +131,23 @@ internal class MindboxImageLoaderDefault(
     private fun fitIntoPush(
         context: Context,
         message: MindboxRemoteMessage,
+        format: AnimatedImageFormat,
         firstFrame: Bitmap,
         file: File,
     ): File {
         if (!context.resources.getBoolean(R.bool.mindbox_use_central_inside_notification_scale)) return file
         return runCatching {
-            val gif = file.readBytes()
-            val hasNewSides = GifPadding.addTransparentSides(
-                gif = gif,
+            val image = file.readBytes()
+            val hasNewSides = format.padding.addTransparentSides(
+                image = image,
                 imageWidth = firstFrame.width,
                 imageHeight = firstFrame.height,
                 areaWidth = imageWidthInPixels,
                 areaHeight = getImageHeightInPixels(message.pushActions.isNotEmpty(), message.title.length),
             )
-            if (hasNewSides) PushImageFileStore.save(context, gif.inputStream()).also { file.delete() } else file
-        }.onFailure { MindboxLoggerImpl.w(this, "GIF keeps its proportions, the system may crop it", it) }
+            if (!hasNewSides) return file
+            PushImageFileStore.save(context, image.inputStream(), format.fileExtension).also { file.delete() }
+        }.onFailure { MindboxLoggerImpl.w(this, "$format keeps its proportions, the system may crop it", it) }
             .getOrDefault(file)
     }
 
@@ -153,11 +165,11 @@ internal class MindboxImageLoaderDefault(
         }
     }
 
-    private fun BufferedInputStream.startsWithGifSignature(): Boolean {
-        mark(GIF_SIGNATURE_LENGTH)
-        val signature = CharArray(GIF_SIGNATURE_LENGTH) { read().toChar() }.concatToString()
+    private fun BufferedInputStream.peekHeader(): String {
+        mark(AnimatedImageFormat.HEADER_SIZE)
+        val header = CharArray(AnimatedImageFormat.HEADER_SIZE) { read().toChar() }.concatToString()
         reset()
-        return signature in GIF_SIGNATURES
+        return header
     }
 
     override fun toString(): String {

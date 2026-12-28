@@ -1,12 +1,9 @@
 package cloud.mindbox.mobile_sdk.pushes.handler.image
 
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
-internal object GifPadding {
+internal object GifPadding : AnimatedImagePadding() {
 
-    private const val MAX_CANVAS_WIDTH = 4096
-    private const val MAX_CANVAS_PIXELS = 4096 * 2690
     private const val CANVAS_WIDTH_INDEX = 6
     private const val CANVAS_FLAGS_INDEX = 10
     private const val HEADER_SIZE = 13
@@ -20,22 +17,9 @@ internal object GifPadding {
     private const val COLOR_TABLE_SIZE_MASK = 0x07
     private const val BYTES_PER_COLOR = 3
 
-    fun addTransparentSides(
-        gif: ByteArray,
-        imageWidth: Int,
-        imageHeight: Int,
-        areaWidth: Int,
-        areaHeight: Int,
-    ): Boolean {
-        val wholeImageWidth = (imageHeight * areaWidth + areaHeight - 1) / areaHeight
-        val paddedWidth = minOf(wholeImageWidth, MAX_CANVAS_WIDTH, MAX_CANVAS_PIXELS / imageHeight)
-        val sideWidth = (paddedWidth - imageWidth) / 2
-        if (sideWidth <= 0) return false
-        with(ByteBuffer.wrap(gif).order(ByteOrder.LITTLE_ENDIAN)) {
-            frameLeftIndexes().forEach { putShort(it, (unsignedShort(it) + sideWidth).toShort()) }
-            putShort(CANVAS_WIDTH_INDEX, paddedWidth.toShort())
-        }
-        return true
+    override fun ByteBuffer.widenCanvas(canvasWidth: Int, sideWidth: Int) {
+        frameLeftIndexes().forEach { putShort(it, (unsignedShort(it) + sideWidth).toShort()) }
+        putShort(CANVAS_WIDTH_INDEX, canvasWidth.toShort())
     }
 
     private fun ByteBuffer.frameLeftIndexes(): List<Int> {
@@ -66,8 +50,4 @@ internal object GifPadding {
         if (flags and COLOR_TABLE_FLAG == 0) return 0
         return BYTES_PER_COLOR shl ((flags and COLOR_TABLE_SIZE_MASK) + 1)
     }
-
-    private fun ByteBuffer.unsignedByte(index: Int): Int = get(index).toInt() and 0xFF
-
-    private fun ByteBuffer.unsignedShort(index: Int): Int = getShort(index).toInt() and 0xFFFF
 }

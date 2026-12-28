@@ -32,8 +32,8 @@ class PushImageFileStoreTest {
 
     @Test
     fun `save keeps each image in its own gif file under the push images directory`() {
-        val first = PushImageFileStore.save(context, bytes.inputStream())
-        val second = PushImageFileStore.save(context, bytes.inputStream())
+        val first = PushImageFileStore.save(context, bytes.inputStream(), "gif")
+        val second = PushImageFileStore.save(context, bytes.inputStream(), "gif")
 
         assertEquals(File(context.cacheDir, "mindbox_push_images"), first.parentFile)
         assertEquals("gif", first.extension)
@@ -43,7 +43,7 @@ class PushImageFileStoreTest {
 
     @Test
     fun `uriFor points at the sdk provider, which serves the saved bytes`() {
-        val file = PushImageFileStore.save(context, bytes.inputStream())
+        val file = PushImageFileStore.save(context, bytes.inputStream(), "gif")
 
         val uri = PushImageFileStore.uriFor(context, file)
 
@@ -66,7 +66,7 @@ class PushImageFileStoreTest {
     }
 
     private fun savedFile(lastModified: Timestamp): File =
-        PushImageFileStore.save(context, bytes.inputStream()).apply { setLastModified(lastModified.ms) }
+        PushImageFileStore.save(context, bytes.inputStream(), "gif").apply { setLastModified(lastModified.ms) }
 
     private fun notificationShowing(file: File): Notification =
         NotificationCompat.Builder(context, "channel")
