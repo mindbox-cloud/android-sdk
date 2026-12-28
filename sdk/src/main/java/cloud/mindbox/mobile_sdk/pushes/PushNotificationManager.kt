@@ -704,8 +704,7 @@ internal object PushNotificationManager {
     private fun createCenterInsideBitmap(src: Bitmap, hasButtons: Boolean, charCountInTitle: Int): Bitmap {
         return runCatching {
             val targetWidth = imageWidthInPixels
-            val targetHeight =
-                if (hasButtons) getImageHeightWithButtonIxPixels(charCountInTitle) else getImageHeightWithoutButtonIxPixels(charCountInTitle)
+            val targetHeight = getImageHeightInPixels(hasButtons, charCountInTitle)
             mindboxLogI("Target dimensions: width=$targetWidth, height=$targetHeight")
 
             if (targetWidth == 0 || targetHeight == 0) {
