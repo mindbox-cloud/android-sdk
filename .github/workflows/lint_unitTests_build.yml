@@ -119,6 +119,8 @@ jobs:
           restore-keys: robolectric-${{ steps.robolectric.outputs.version }}-
 
       - name: unit tests with coverage
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest :koverHtmlReportCoverage
 
       - name: name the Robolectric images
