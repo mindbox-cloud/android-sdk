@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.os.Bundle
 import androidx.annotation.DrawableRes
 import androidx.core.app.NotificationChannelCompat
@@ -21,9 +22,14 @@ import cloud.mindbox.mobile_sdk.Mindbox
 import cloud.mindbox.mobile_sdk.R
 import cloud.mindbox.mobile_sdk.logger.mindboxLogE
 import cloud.mindbox.mobile_sdk.logger.mindboxLogI
+import cloud.mindbox.mobile_sdk.models.toTimestamp
 import cloud.mindbox.mobile_sdk.pushes.handler.MessageHandlingState
 import cloud.mindbox.mobile_sdk.pushes.handler.MindboxMessageHandler
 import cloud.mindbox.mobile_sdk.pushes.handler.image.ImageRetryStrategy
+import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageLoaderDefault
+import cloud.mindbox.mobile_sdk.pushes.handler.image.PushImage
+import cloud.mindbox.mobile_sdk.pushes.handler.image.PushImageFileStore
+import cloud.mindbox.mobile_sdk.pushes.handler.image.canSystemAnimatePushImage
 import cloud.mindbox.mobile_sdk.putMindboxPushButtonExtras
 import cloud.mindbox.mobile_sdk.services.BackgroundWorkManager
 import cloud.mindbox.mobile_sdk.utils.*
@@ -164,18 +170,23 @@ internal object PushNotificationManager {
                         log = "Image loading started, imageLoader=$imageLoader",
                     ),
                 )
-                val bitmap = imageLoader.onLoadImage(
-                    context = context,
-                    message = remoteMessage,
-                    state = state,
-                )
+                val pushImage = if (imageLoader is MindboxImageLoaderDefault) {
+                    imageLoader.loadPushImage(context = context, message = remoteMessage)
+                } else {
+                    imageLoader.onLoadImage(
+                        context = context,
+                        message = remoteMessage,
+                        state = state,
+                    )?.let(::PushImage)
+                }
                 this@PushNotificationManager.mindboxLogI(
                     message = buildLogMessage(
                         message = remoteMessage,
-                        log = "Image loading complete, bitmap=${bitmap?.byteCount} bytes",
+                        log = "Image loading complete, bitmap=${pushImage?.bitmap?.byteCount} bytes, " +
+                            "animatedImageUri=${pushImage?.animatedImageUri}",
                     ),
                 )
-                bitmap
+                pushImage
             }
         }
 
@@ -363,7 +374,7 @@ internal object PushNotificationManager {
             pushActions = remoteMessage.pushActions,
             pushLink = remoteMessage.pushLink,
             payload = remoteMessage.payload,
-            image = imagePlaceholder,
+            image = imagePlaceholder?.let(::PushImage),
             channelId = channelId,
             pushSmallIcon = pushSmallIcon,
             activities = activities,
@@ -413,7 +424,7 @@ internal object PushNotificationManager {
             pushActions = remoteMessage.pushActions,
             pushLink = remoteMessage.pushLink,
             payload = remoteMessage.payload,
-            image = imagePlaceholder,
+            image = imagePlaceholder?.let(::PushImage),
             channelId = channelId,
             pushSmallIcon = pushSmallIcon,
             activities = activities,
@@ -433,7 +444,7 @@ internal object PushNotificationManager {
         pushSmallIcon: Int,
         activities: Map<String, Class<out Activity>>?,
         defaultActivity: Class<out Activity>,
-        image: Bitmap?,
+        image: PushImage?,
     ) {
         createNotificationChannel(
             context = context,
@@ -456,6 +467,13 @@ internal object PushNotificationManager {
             activities = activities,
             defaultActivity = defaultActivity,
         )
+        if (image?.animatedImageUri != null && canSystemAnimatePushImage) {
+            PushImageFileStore.removeStale(
+                context = context,
+                activeNotifications = notificationManager.activeNotifications.map { it.notification },
+                now = System.currentTimeMillis().toTimestamp(),
+            )
+        }
         notificationManager.notify(notificationId, notification)
     }
 
@@ -468,7 +486,7 @@ internal object PushNotificationManager {
         pushActions: List<PushAction>,
         pushLink: String?,
         payload: String?,
-        image: Bitmap?,
+        image: PushImage?,
         channelId: String,
         @DrawableRes pushSmallIcon: Int,
         activities: Map<String, Class<out Activity>>?,
@@ -617,7 +635,7 @@ internal object PushNotificationManager {
     }
 
     private fun NotificationCompat.Builder.setNotificationStyle(
-        image: Bitmap?,
+        image: PushImage?,
         title: String,
         text: String?,
         hasButtons: Boolean,
@@ -626,9 +644,7 @@ internal object PushNotificationManager {
         LoggingExceptionHandler.runCatching(
             block = {
                 if (image != null) {
-                    val useScale = context.resources.getBoolean(R.bool.mindbox_use_central_inside_notification_scale)
-                    val bigPicture = if (useScale) createCenterInsideBitmap(image, hasButtons, title.length) else image
-                    setImage(image, bigPicture, title, text)
+                    setImage(image.bitmap, image.toBigPictureStyle(context, hasButtons, title.length), title, text)
                 } else {
                     setText(text)
                 }
@@ -637,15 +653,27 @@ internal object PushNotificationManager {
         )
     }
 
+    private fun PushImage.toBigPictureStyle(
+        context: Context,
+        hasButtons: Boolean,
+        charCountInTitle: Int,
+    ): NotificationCompat.BigPictureStyle {
+        val style = NotificationCompat.BigPictureStyle()
+        if (animatedImageUri != null && canSystemAnimatePushImage) {
+            return style.bigPicture(Icon.createWithContentUri(animatedImageUri))
+        }
+        val useScale = context.resources.getBoolean(R.bool.mindbox_use_central_inside_notification_scale)
+        return style.bigPicture(if (useScale) createCenterInsideBitmap(bitmap, hasButtons, charCountInTitle) else bitmap)
+    }
+
     private fun NotificationCompat.Builder.setImage(
         imageBitmap: Bitmap,
-        bigPicture: Bitmap,
+        style: NotificationCompat.BigPictureStyle,
         title: String,
         text: String?
     ): NotificationCompat.Builder {
         setLargeIcon(imageBitmap)
-        val style = NotificationCompat.BigPictureStyle()
-            .bigPicture(bigPicture)
+        style
             .bigLargeIcon(null as Bitmap?)
             .setBigContentTitle(title)
         text?.let(style::setSummaryText)
