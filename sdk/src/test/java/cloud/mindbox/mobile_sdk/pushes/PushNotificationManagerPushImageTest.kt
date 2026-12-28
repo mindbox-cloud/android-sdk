@@ -6,15 +6,20 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.drawable.Icon
 import androidx.core.os.BundleCompat
 import androidx.test.core.app.ApplicationProvider
 import cloud.mindbox.mobile_sdk.pushes.handler.MessageHandlingState
 import cloud.mindbox.mobile_sdk.pushes.handler.MindboxMessageHandler
+import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageFailureHandler
+import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageFileLoader
 import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageLoader
 import cloud.mindbox.mobile_sdk.pushes.handler.image.PushImageFileStore
+import cloud.mindbox.mobile_sdk.pushes.handler.image.applyDefaultStrategy
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -37,6 +42,15 @@ internal class PushNotificationManagerPushImageTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val gifFile = File.createTempFile("push", ".gif", context.filesDir).apply { writeBytes(twoFramesGif) }
+    private val gifPush = MindboxRemoteMessage(
+        uniqueKey = "unique_key",
+        title = "Title",
+        description = "Description",
+        pushActions = emptyList(),
+        pushLink = null,
+        imageUrl = gifFile.toURI().toString(),
+        payload = null,
+    )
     private val originalMessageHandler = PushNotificationManager.messageHandler
 
     @Before
@@ -87,6 +101,46 @@ internal class PushNotificationManagerPushImageTest {
         assertNull(notification.pictureIcon)
     }
 
+    @Test
+    fun `a gif file from a loader of the host plays from a copy and stays as it was`() = runTest {
+        val gifOfHost = File(context.cacheDir, "of_host.gif").apply { writeBytes(twoFramesGif) }
+        PushNotificationManager.messageHandler = MindboxMessageHandler(imageLoader = fileLoaderOfHost(gifOfHost))
+
+        val notification = notificationOfGifPush()
+
+        val copy = File(context.cacheDir, "mindbox_push_images").listFiles().orEmpty().single()
+        assertEquals(PushImageFileStore.uriFor(context, copy), notification.pictureIcon?.uri)
+        assertArrayEquals(twoFramesGif, gifOfHost.readBytes())
+    }
+
+    @Test
+    fun `a file that a loader of the host did not save goes to the failure handler instead of a push without a picture`() = runTest {
+        PushNotificationManager.messageHandler = MindboxMessageHandler(
+            imageLoader = fileLoaderOfHost(File(context.cacheDir, "not_saved.gif")),
+            imageFailureHandler = MindboxImageFailureHandler.applyDefaultStrategy(
+                defaultImage = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888),
+            ),
+        )
+
+        assertNotNull(notificationOfGifPush().picture)
+    }
+
+    @Test
+    fun `a file loader of the host gives the first frame to those who ask for a bitmap`() {
+        val image = fileLoaderOfHost(gifFile).onLoadImage(context, gifPush, MessageHandlingState(1, false))
+
+        assertEquals(4 to 4, image?.run { width to height })
+        assertEquals(Color.RED, image?.getPixel(0, 0))
+    }
+
+    private fun fileLoaderOfHost(file: File) = object : MindboxImageFileLoader() {
+        override fun onLoadImageFile(
+            context: Context,
+            message: MindboxRemoteMessage,
+            state: MessageHandlingState,
+        ): File = file
+    }
+
     private val Notification.picture: Bitmap?
         get() = BundleCompat.getParcelable(extras, Notification.EXTRA_PICTURE, Bitmap::class.java)
 
@@ -97,15 +151,7 @@ internal class PushNotificationManagerPushImageTest {
         PushNotificationManager.tryNotifyRemoteMessage(
             notificationId = 1,
             context = context,
-            remoteMessage = MindboxRemoteMessage(
-                uniqueKey = "unique_key",
-                title = "Title",
-                description = "Description",
-                pushActions = emptyList(),
-                pushLink = null,
-                imageUrl = gifFile.toURI().toString(),
-                payload = null,
-            ),
+            remoteMessage = gifPush,
             channelId = "channel",
             channelName = "Channel",
             pushSmallIcon = R.drawable.ic_dialog_info,
