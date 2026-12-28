@@ -2,14 +2,21 @@ package cloud.mindbox.mobile_sdk.pushes
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import cloud.mindbox.mobile_sdk.R
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageLoaderDefault
 import cloud.mindbox.mobile_sdk.pushes.handler.image.PushImage
 import cloud.mindbox.mobile_sdk.pushes.handler.image.PushImageFileStore
+import io.mockk.every
+import io.mockk.spyk
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -18,6 +25,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import java.io.ByteArrayOutputStream
@@ -180,6 +188,57 @@ class MindboxImageLoaderDefaultTest {
         assertEquals(1, savedFiles().size)
     }
 
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a square gif is saved with transparent sides, wider ones when the push has a button`() {
+        val button = PushAction(uniqueKey = "button_key", text = "Button", url = null)
+
+        val image = loader.loadPushImage(context, messageWithImage(gif))
+        assertEquals(listOf(listOf(0, Color.RED, Color.RED, Color.RED, Color.RED, 0, 0)), savedFiles().map(::firstRowOfPixels))
+        assertEquals(PushImageFileStore.uriFor(context, savedFiles().single()), image?.animatedImageUri)
+
+        pushImagesDirectory.deleteRecursively()
+        loader.loadPushImage(context, messageWithImage(gif, listOf(button)))
+        assertEquals(listOf(listOf(0, 0, Color.RED, Color.RED, Color.RED, Color.RED, 0, 0)), savedFiles().map(::firstRowOfPixels))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a gif whose first frame is wider than its declared canvas gets its sides from the width of the frame`() {
+        val canvasWidthIndex = 6
+        val gifWithNarrowCanvas = gif.copyOf().also { it[canvasWidthIndex] = 2 }
+
+        loader.loadPushImage(context, messageWithImage(gifWithNarrowCanvas))
+
+        assertEquals(listOf(listOf(0, Color.RED, Color.RED, Color.RED, Color.RED, 0, 0)), savedFiles().map(::firstRowOfPixels))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a square gif is saved as it came when the host turned central inside off`() {
+        val resources = spyk(context.resources) {
+            every { getBoolean(R.bool.mindbox_use_central_inside_notification_scale) } returns false
+        }
+        val hostContext = object : ContextWrapper(context) {
+            override fun getResources(): Resources = resources
+        }
+
+        loader.loadPushImage(hostContext, messageWithImage(gif))
+
+        assertArrayEquals(gif, savedFiles().single().readBytes())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a gif cut inside its second frame still animates and is saved as it came`() {
+        val cutGif = gif.copyOf(110)
+
+        val image = loader.loadPushImage(context, messageWithImage(cutGif))
+
+        assertNotNull(image?.animatedImageUri)
+        assertArrayEquals(cutGif, savedFiles().single().readBytes())
+    }
+
     private fun setSdk(sdkInt: Int) = ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdkInt)
 
     private fun assertStillImageWithoutFile(image: PushImage?) {
@@ -188,9 +247,14 @@ class MindboxImageLoaderDefaultTest {
         assertEquals(0, savedFiles().size)
     }
 
-    private fun messageWithImage(bytes: ByteArray): MindboxRemoteMessage {
+    private fun firstRowOfPixels(file: File): List<Int> {
+        val bitmap = BitmapFactory.decodeFile(file.path)
+        return (0 until bitmap.width).map { bitmap.getPixel(it, 0) }
+    }
+
+    private fun messageWithImage(bytes: ByteArray, pushActions: List<PushAction> = emptyList()): MindboxRemoteMessage {
         val file = File.createTempFile("push", ".image", context.filesDir).apply { writeBytes(bytes) }
-        return messageWithImageUrl(file.toURI().toString())
+        return messageWithImageUrl(file.toURI().toString(), pushActions)
     }
 
     private fun serveOnce(respond: (OutputStream) -> Unit): String {
@@ -209,11 +273,14 @@ class MindboxImageLoaderDefaultTest {
 
     private fun savedFiles(): List<File> = pushImagesDirectory.listFiles()?.toList().orEmpty()
 
-    private fun messageWithImageUrl(imageUrl: String) = MindboxRemoteMessage(
+    private fun messageWithImageUrl(
+        imageUrl: String,
+        pushActions: List<PushAction> = emptyList(),
+    ) = MindboxRemoteMessage(
         uniqueKey = "unique_key",
         title = "Title",
         description = "Description",
-        pushActions = emptyList(),
+        pushActions = pushActions,
         pushLink = null,
         imageUrl = imageUrl,
         payload = null,
