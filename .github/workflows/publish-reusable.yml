@@ -46,7 +46,7 @@ jobs:
       - name: lint check
         run: ./gradlew --no-daemon lintDebug
 
-  unit-tests:
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,15 +59,31 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: 'platform-tools'
+      - name: read the Robolectric version
+        id: robolectric
+        run: |
+          version=$(sed -n 's/^robolectric *= *"\([^"]*\)".*/\1/p' gradle/libs.versions.toml)
+          [ -n "$version" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: restore the Robolectric images
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ steps.robolectric.outputs.version }}
+          restore-keys: robolectric-${{ steps.robolectric.outputs.version }}-
       - name: unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
   build:
-    needs: [lint, unit-tests]
+    needs: [lint, unit]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
