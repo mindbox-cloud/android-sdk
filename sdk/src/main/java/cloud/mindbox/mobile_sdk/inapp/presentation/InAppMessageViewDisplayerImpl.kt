@@ -26,6 +26,7 @@ import cloud.mindbox.mobile_sdk.utils.MindboxUtils.Stopwatch
 import cloud.mindbox.mobile_sdk.utils.PausableStopwatch
 import cloud.mindbox.mobile_sdk.utils.loggingRunCatching
 import com.google.gson.JsonElement
+import java.lang.ref.WeakReference
 import java.util.LinkedList
 
 internal interface MindboxView {
@@ -60,6 +61,7 @@ internal class InAppMessageViewDisplayerImpl(
 
     private var currentHolder: InAppViewHolder<*>? = null
     private var pausedHolder: InAppViewHolder<*>? = null
+    private var pausedOn: WeakReference<Activity>? = null
     private val mindboxNotificationManager by mindboxInject { mindboxNotificationManager }
     private val inAppFailureTracker: InAppFailureTracker by mindboxInject { inAppFailureTracker }
 
@@ -120,6 +122,7 @@ internal class InAppMessageViewDisplayerImpl(
 
     override fun onStopCurrentActivity(activity: Activity) {
         mindboxLogI("onStopCurrentActivity: ${activity.hashCode()}")
+        if (pausedOn?.get() !== activity) return
         pausedHolder?.let { holder ->
             holder.wrapper.renderTime.pause()
             holder.onStop()
@@ -134,6 +137,7 @@ internal class InAppMessageViewDisplayerImpl(
         val holderToPause = currentHolder ?: return
         pausedHolder?.onClose()
         pausedHolder = holderToPause
+        pausedOn = WeakReference(activity)
         currentHolder = null
     }
 

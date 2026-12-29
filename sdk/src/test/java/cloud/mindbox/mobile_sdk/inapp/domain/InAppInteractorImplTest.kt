@@ -294,7 +294,7 @@ class InAppInteractorImplTest {
         every { timeProvider.monotonicElapsedSince(any()) } answers { Milliseconds(clock) }
         coEvery { inAppProcessingManager.chooseInAppToShow(any(), any(), any()) } coAnswers {
             clock += 300L
-            currentCoroutineContext()[AppReturnWaits]?.track { clock += 15_000L }
+            checkNotNull(currentCoroutineContext()[AppReturnWaits]).track { clock += 15_000L }
             clock += 400L
             winner
         }

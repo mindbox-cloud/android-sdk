@@ -662,7 +662,7 @@ internal class InAppMessageManagerTest {
         coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns requested
         coEvery { inAppMessageInteractor.withDynamicParams(any(), any()) } coAnswers {
             clock += 300L
-            currentCoroutineContext()[AppReturnWaits]?.track { clock += 15_000L }
+            checkNotNull(currentCoroutineContext()[AppReturnWaits]).track { clock += 15_000L }
             clock += 400L
             requested
         }

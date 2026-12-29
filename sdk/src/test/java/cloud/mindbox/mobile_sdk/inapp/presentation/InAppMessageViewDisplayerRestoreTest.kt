@@ -239,4 +239,39 @@ internal class InAppMessageViewDisplayerRestoreTest {
 
         assertEquals(1_500L, renderTime.elapsed.interval)
     }
+
+    @Test
+    fun `a late stop of the previous screen does not stop the render time under a dialog on the next one`() {
+        val first = activityWithRoot()
+        val second = activityWithRoot()
+        val renderTime = showOn(first)
+
+        displayer.onPauseCurrentActivity(first)
+        displayer.onResumeCurrentActivity(second, { true }) {}
+        displayer.onPauseCurrentActivity(second)
+        displayer.onStopCurrentActivity(first)
+        clock += 3_000L
+        displayer.onResumeCurrentActivity(second, { true }) {}
+        clock += 500L
+
+        assertEquals(4_500L, renderTime.elapsed.interval)
+    }
+
+    @Test
+    fun `the render time stands still when the app leaves from the screen the in-app has moved to`() {
+        val first = activityWithRoot()
+        val second = activityWithRoot()
+        val renderTime = showOn(first)
+
+        displayer.onPauseCurrentActivity(first)
+        displayer.onResumeCurrentActivity(second, { true }) {}
+        displayer.onPauseCurrentActivity(second)
+        displayer.onStopCurrentActivity(first)
+        displayer.onStopCurrentActivity(second)
+        clock += 15_000L
+        displayer.onResumeCurrentActivity(second, { true }) {}
+        clock += 500L
+
+        assertEquals(1_500L, renderTime.elapsed.interval)
+    }
 }

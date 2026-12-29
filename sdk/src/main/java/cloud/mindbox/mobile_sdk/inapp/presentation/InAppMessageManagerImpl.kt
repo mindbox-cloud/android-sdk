@@ -201,8 +201,9 @@ internal class InAppMessageManagerImpl(
         override val onInAppShown = OnInAppShown {
             val shown = ShowState.Shown(at = timeProvider.currentTimestamp())
             if (!state.compareAndSet(ShowState.Pending, shown)) return@OnInAppShown
+            val shownAfter = renderTime.elapsed
             outcome?.settle(ShowInAppOutcome.Shown)
-            handleInAppShown(shown.at, renderTime.elapsed, preparedTime, variant, tags)
+            handleInAppShown(shown.at, shownAfter, preparedTime, variant, tags)
         }
         override val onInAppDismiss = OnInAppDismiss {
             when (val current = state.get()) {

@@ -3121,7 +3121,7 @@ class EmbeddedBlocksRegistryTest {
     fun `the selection time leaves out the waits for the app to return`() {
         coEvery { interactor.selectInAppForPlace(place, any()) } coAnswers {
             advance(Milliseconds(300L))
-            currentCoroutineContext()[AppReturnWaits]?.track { advance(Milliseconds(15_000L)) }
+            checkNotNull(currentCoroutineContext()[AppReturnWaits]).track { advance(Milliseconds(15_000L)) }
             advance(Milliseconds(400L))
             winner()
         }
@@ -3142,7 +3142,7 @@ class EmbeddedBlocksRegistryTest {
         var resolves = 0
         coEvery { interactor.selectInAppForPlace(place, any()) } coAnswers {
             if (resolves++ == 0) {
-                currentCoroutineContext()[AppReturnWaits]?.track { appReturn.await() }
+                checkNotNull(currentCoroutineContext()[AppReturnWaits]).track { appReturn.await() }
             }
             advance(Milliseconds(200L))
             winner()
