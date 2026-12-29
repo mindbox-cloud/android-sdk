@@ -631,9 +631,9 @@ internal class InAppMessageManagerTest {
     fun `showInAppById sends the warnings of the data the in-app is shown with`() = runTest {
         val variant = variantWithWarnings()
         val inApp = InAppStub.getInApp().copy(id = "tap-id", form = Form(variants = listOf(variant)))
-        val requested = InAppToShow(inApp, variant)
+        val requested = InAppToShow(inApp, InAppStub.getWebView())
         coEvery { inAppMessageInteractor.getInAppToShowById("tap-id") } returns requested
-        coEvery { inAppMessageInteractor.withDynamicParams(any(), any()) } returns requested
+        coEvery { inAppMessageInteractor.withDynamicParams(requested, any()) } returns InAppToShow(inApp, variant)
         every { timeProvider.currentTimestamp() } returns Timestamp(100L)
         every { inAppMessageInteractor.saveShownInApp(any(), any()) } just runs
         val callbacks = slot<InAppActionCallbacks>()

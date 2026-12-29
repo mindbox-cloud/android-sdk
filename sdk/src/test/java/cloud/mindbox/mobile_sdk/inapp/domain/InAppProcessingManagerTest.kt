@@ -375,13 +375,30 @@ internal class InAppProcessingManagerTest {
         val plain = InAppStub.getInApp().copy(
             id = "plain",
             targeting = InAppStub.getTargetingTrueNode(),
-            form = InAppStub.getInApp().form.copy(variants = listOf(InAppStub.getModalWindow().copy(inAppId = "plain"))),
+            form = InAppStub.getInApp().form.copy(variants = listOf(InAppStub.getWebView().copy(inAppId = "plain"))),
         )
 
         val actualResult = inAppProcessingManager.chooseInAppToShow(listOf(personalizedInApp("personal"), plain), event)
 
         assertEquals("plain", actualResult?.id)
         assertEquals(emptyList<InAppShowWarning>(), actualResult?.form?.variants?.single()?.showWarnings())
+    }
+
+    @Test
+    fun `choose inApp to show stops at the candidate whose session ended and reports nothing`() = runTest {
+        coEvery { dynamicParamsLoader.load(strategy) } returnsMany listOf(
+            DynamicParamsResult.Failed("timeout", isNetworkError = true),
+            DynamicParamsResult.SessionEnded,
+        )
+        val inApps = listOf(personalizedInApp("first"), personalizedInApp("second"), personalizedInApp("third"))
+
+        val actualResult = inAppProcessingManager.chooseInAppToShow(inApps, event)
+
+        assertNull(actualResult)
+        coVerify(exactly = 2) { dynamicParamsLoader.load(strategy) }
+        verify(exactly = 0) { inAppFailureTracker.collectFailure(any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppFailureTracker.sendCollectedFailures() }
+        verify(exactly = 1) { inAppFailureTracker.clearFailures() }
     }
 
     @Test

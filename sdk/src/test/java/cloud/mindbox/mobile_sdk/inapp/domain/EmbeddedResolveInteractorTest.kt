@@ -1,5 +1,15 @@
 package cloud.mindbox.mobile_sdk.inapp.domain
 
+import cloud.mindbox.mobile_sdk.authentication.TicketManager
+import cloud.mindbox.mobile_sdk.authentication.TicketRequest
+import cloud.mindbox.mobile_sdk.managers.GatewayManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.CopyOnWriteArrayList
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.EmbeddedResolveOutcome
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.PlaceShowReservation
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
@@ -126,21 +136,7 @@ class EmbeddedResolveInteractorTest {
     fun setUp() {
         every { sessionStorageManager.state } returns sessionState
         frequencyManager = spyk(InAppFrequencyManagerImpl(inAppRepository))
-        interactor = InAppInteractorImpl(
-            mobileConfigRepository = mobileConfigRepository,
-            inAppRepository = inAppRepository,
-            inAppFilteringManager = InAppFilteringManagerImpl(inAppRepository),
-            inAppEventManager = InAppEventManagerImpl(),
-            inAppProcessingManager = inAppProcessingManager,
-            inAppABTestLogic = inAppABTestLogic,
-            inAppFrequencyManager = frequencyManager,
-            showBudgetManager = showBudgetManager,
-            timeProvider = timeProvider,
-            sessionStorageManager = sessionStorageManager,
-            inAppFailureTracker = inAppFailureTracker,
-            dynamicParamsLoader = dynamicParamsLoader,
-            featureToggleManager = mockk(relaxed = true),
-        )
+        interactor = interactorWith(dynamicParamsLoader)
         every { timeProvider.currentTimestamp() } returns now
         every { inAppRepository.getShownInApps() } returns emptyMap()
         every { inAppProcessingManager.sendTargetedInApp(any()) } just runs
@@ -159,6 +155,25 @@ class EmbeddedResolveInteractorTest {
             firstArg<List<InApp>>().firstOrNull()
         }
     }
+
+    private fun interactorWith(
+        dynamicParamsLoader: DynamicParamsLoader,
+        sessionStorageManager: SessionStorageManager = this.sessionStorageManager,
+    ) = InAppInteractorImpl(
+        mobileConfigRepository = mobileConfigRepository,
+        inAppRepository = inAppRepository,
+        inAppFilteringManager = InAppFilteringManagerImpl(inAppRepository),
+        inAppEventManager = InAppEventManagerImpl(),
+        inAppProcessingManager = inAppProcessingManager,
+        inAppABTestLogic = inAppABTestLogic,
+        inAppFrequencyManager = frequencyManager,
+        showBudgetManager = showBudgetManager,
+        timeProvider = timeProvider,
+        sessionStorageManager = sessionStorageManager,
+        inAppFailureTracker = inAppFailureTracker,
+        dynamicParamsLoader = dynamicParamsLoader,
+        featureToggleManager = mockk(relaxed = true),
+    )
 
     private fun embeddedInApp(
         id: String = "embedded-id",
@@ -1349,6 +1364,72 @@ class EmbeddedResolveInteractorTest {
 
         assertEquals("first", content?.inAppId)
         coVerify(exactly = 2) { dynamicParamsLoader.load(any()) }
+    }
+
+    @Test
+    fun `selectInAppForPlace whose session ended during a load neither resolves again nor reports anything`() = runTest {
+        givenConfig(personalizedEmbeddedInApp(id = "first", isPriority = true), embeddedInApp(id = "plain"))
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.SessionEnded
+
+        val outcome = interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place))
+
+        assertEquals(EmbeddedResolveOutcome.Empty(configVersion), outcome)
+        coVerify(exactly = 1) { dynamicParamsLoader.load(any()) }
+        verify(exactly = 0) { inAppProcessingManager.sendTargetedInApp(any()) }
+        verify(exactly = 0) { inAppFailureTracker.sendCollectedFailures() }
+    }
+
+    @Test
+    fun `withDynamicParams gives nothing and reports no failure when the session ended during the load`() = runTest {
+        coEvery { dynamicParamsLoader.load(any()) } returns DynamicParamsResult.SessionEnded
+
+        assertNull(interactor.withDynamicParams(requestedPersonalizedInApp(), tags = null))
+        verify(exactly = 0) { inAppFailureTracker.sendFailure(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `after a return in a new session the ticket is asked once, by the place's pass of that session`() = runTest {
+        val session = SessionStorageManager(timeProvider)
+        val isResumed = MutableStateFlow(true)
+        val backgroundEntries = MutableStateFlow(0)
+        val ticketManager = TicketManager({ isResumed }, { backgroundEntries }, session, { backgroundScope })
+        val requests = CopyOnWriteArrayList<TicketRequest>()
+        ticketManager.setProvider { request -> requests.add(request) }
+        val gatewayManager = mockk<GatewayManager>()
+        coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } returns
+            """{"status":"Success","templatePersonalization":{"status":"Rendered","html":"<p>personal</p>"}}"""
+        val loader = DynamicParamsLoader(ticketManager, gatewayManager, { false }, session) { mockk() }
+        val interactor = interactorWith(loader, session)
+        val strategy = InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(5_000L))
+        val layer = InAppStub.getEmbeddedWebViewLayer().copy(dynamicParamsLoadingStrategy = strategy)
+        givenConfig(
+            embeddedInApp(id = "dynamic").copy(
+                form = Form(variants = listOf(InAppStub.getEmbedded().copy(inAppId = "dynamic", placeSystemName = place, layers = listOf(layer))))
+            )
+        )
+        val endedPass = async(Dispatchers.Default) { interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)) }
+        awaitRequests(requests, count = 1)
+
+        isResumed.value = false
+        backgroundEntries.value++
+        session.clearSessionData()
+        isResumed.value = true
+        assertEquals(EmbeddedResolveOutcome.Empty(configVersion), endedPass.await())
+        assertEquals(1, requests.size)
+
+        val newPass = async(Dispatchers.Default) { interactor.selectInAppForPlace(place, InAppEventType.EmbeddedPlaceRequested(place)) }
+        awaitRequests(requests, count = 2)
+        requests.last().resolve("ticket")
+
+        assertEquals("dynamic", newPass.await().variantOrNull()?.inAppId)
+        assertEquals(2, requests.size)
+        coVerify(exactly = 1) { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) }
+    }
+
+    private suspend fun awaitRequests(requests: List<TicketRequest>, count: Int) = withContext(Dispatchers.Default) {
+        withTimeout(5_000.milliseconds) {
+            while (requests.size < count) delay(5.milliseconds)
+        }
     }
 
     @Test

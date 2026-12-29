@@ -1,5 +1,7 @@
 package cloud.mindbox.mobile_sdk.authentication
 
+import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
+import cloud.mindbox.mobile_sdk.inapp.data.managers.isLiveSession
 import cloud.mindbox.mobile_sdk.logger.mindboxLogI
 import cloud.mindbox.mobile_sdk.logger.mindboxLogW
 import cloud.mindbox.mobile_sdk.models.Milliseconds
@@ -25,11 +27,14 @@ internal sealed interface TicketResult {
     data object Timeout : TicketResult
 
     class ProviderFailed(val error: Throwable) : TicketResult
+
+    data object SessionEnded : TicketResult
 }
 
 internal class TicketManager(
     private val resumedActivityState: () -> StateFlow<Boolean>?,
     private val backgroundEntryCount: () -> StateFlow<Int>?,
+    private val sessionStorageManager: SessionStorageManager,
     private val scope: () -> CoroutineScope,
 ) {
 
@@ -50,11 +55,16 @@ internal class TicketManager(
             mindboxLogI("Ticket requested: no ticket provider")
             return TicketResult.NoTicket
         }
+        val sessionEpoch = sessionStorageManager.sessionEpoch
         while (true) {
             awaitResumedActivity()
+            if (!sessionStorageManager.isLiveSession(sessionEpoch)) {
+                mindboxLogI("Ticket requested: the session has ended, not asking the provider")
+                return TicketResult.SessionEnded
+            }
             val currentProvider = provider ?: return TicketResult.NoTicket
             val result = askUntilBackground(currentProvider, timeout)
-            if (result != null) return result.also { logResult(it, timeout) }
+            if (result != null) return result
             mindboxLogI("Ticket requested: the app left the screen, asking the provider after the return")
         }
     }
@@ -65,6 +75,7 @@ internal class TicketManager(
             TicketResult.NoTicket -> mindboxLogI("Ticket requested: provider returned no ticket")
             TicketResult.Timeout -> mindboxLogW("Ticket requested: provider did not answer in ${timeout.interval} ms")
             is TicketResult.ProviderFailed -> mindboxLogW("Ticket requested: provider failed with ${result.error.describe()}")
+            TicketResult.SessionEnded -> Unit
         }
     }
 
@@ -83,6 +94,7 @@ internal class TicketManager(
             val answer = async {
                 val result = withTimeoutOrNull(timeout.interval.milliseconds) { awaitProviderAnswer(provider) }
                     ?: TicketResult.Timeout
+                logResult(result, timeout)
                 if (result is TicketResult.Timeout || result is TicketResult.ProviderFailed) awaitPossibleBackgroundEntry()
                 result
             }
@@ -112,7 +124,8 @@ internal class TicketManager(
         val answer = CompletableDeferred<TicketResult>()
         val completeAnswer = { result: TicketResult ->
             if (!answer.complete(result)) {
-                mindboxLogW("Ticket provider answered after the request ended, the answer is ignored")
+                val late = if (result is TicketResult.ProviderFailed) "failed with ${result.error.describe()}" else "answered"
+                mindboxLogW("Ticket provider $late after the request ended, the answer is ignored")
             }
         }
         val request = TicketRequest(
@@ -121,7 +134,7 @@ internal class TicketManager(
         )
         scope().launch(Dispatchers.IO) {
             runCatching { provider.requestTicket(request) }
-                .onFailure { error -> answer.complete(TicketResult.ProviderFailed(error)) }
+                .onFailure { error -> completeAnswer(TicketResult.ProviderFailed(error)) }
         }
         return try {
             answer.await()

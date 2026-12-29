@@ -62,6 +62,7 @@ internal fun DomainModule(
             ticketManager = ticketManager,
             gatewayManager = gatewayManager,
             isFileCacheEnabled = { webViewCachePolicy.isCacheEnabled },
+            sessionStorageManager = sessionStorageManager,
         )
     }
 
@@ -69,6 +70,7 @@ internal fun DomainModule(
         TicketManager(
             resumedActivityState = { LifecycleManager.instance?.hasResumedActivityState },
             backgroundEntryCount = { LifecycleManager.instance?.backgroundEntryCount },
+            sessionStorageManager = sessionStorageManager,
             scope = { Mindbox.mindboxScope },
         )
     }

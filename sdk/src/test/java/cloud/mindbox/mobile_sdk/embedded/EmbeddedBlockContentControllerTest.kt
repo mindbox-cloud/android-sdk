@@ -920,6 +920,49 @@ class EmbeddedBlockContentControllerTest {
     }
 
     @Test
+    fun `warnings of the ended session leave the page even when an earlier data push was confirmed after them`() {
+        val snapshots = mutableListOf<List<InAppShowWarning>>()
+        val refreshedSessions = mutableListOf<SessionEpoch>()
+        var confirmPush: ((DataPushOutcome) -> Unit)? = null
+        val updatableProvider = object : ReadyUpdatableProvider() {
+            override fun refreshMetricsSnapshot(content: InAppType.Embedded) {
+                snapshots.add(content.showWarnings())
+            }
+
+            override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
+                confirmPush = onResult
+            }
+
+            override fun refreshForSession(
+                params: Map<String, String>,
+                sessionEpoch: SessionEpoch,
+                selectionTime: Milliseconds,
+                dynamicParams: Map<String, JsonElement>?,
+                onResult: (DataPushOutcome) -> Unit,
+            ) {
+                refreshedSessions.add(sessionEpoch)
+            }
+        }
+        val failed = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_FAILED))
+        val updatedLayer = (content.layers.single() as Layer.WebViewLayer).copy(params = mapOf("items" to "[]"))
+        val updated = content.copy(layers = listOf(updatedLayer))
+        val updatedWithWarnings = content.copy(layers = listOf(updatedLayer.copy(showWarnings = failed)))
+        val controller = controller(providerFactory = { _, _ -> updatableProvider })
+        controller.start()
+
+        blocksRegistry.lastHandle?.onContentResolved(content, placeAnswer(sessionEpoch = SessionEpoch(0L)))
+        blocksRegistry.lastHandle?.onContentResolved(updated, placeAnswer(sessionEpoch = SessionEpoch(0L)))
+        blocksRegistry.lastHandle?.onContentResolved(updatedWithWarnings, placeAnswer(sessionEpoch = SessionEpoch(0L)))
+        assertEquals(failed, snapshots.last())
+        confirmPush?.invoke(DataPushOutcome.CONFIRMED)
+        idleFor(Duration.ZERO)
+        blocksRegistry.lastHandle?.onContentResolved(updated, placeAnswer(sessionEpoch = SessionEpoch(1L)))
+
+        assertEquals(listOf(SessionEpoch(1L)), refreshedSessions)
+        assertEquals(emptyList<InAppShowWarning>(), snapshots.last())
+    }
+
+    @Test
     fun `same winner with new params updates the content in place`() {
         var updatedParams: Map<String, String>? = null
         val updatableProvider = object : ReadyUpdatableProvider() {

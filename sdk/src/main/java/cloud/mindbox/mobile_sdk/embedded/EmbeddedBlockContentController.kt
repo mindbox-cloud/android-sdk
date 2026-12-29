@@ -15,7 +15,6 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.InAppFailureTra
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers.WaitBudgetPhase
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
-import cloud.mindbox.mobile_sdk.inapp.domain.models.showWarnings
 import cloud.mindbox.mobile_sdk.embedded.webview.DataPushOutcome
 import cloud.mindbox.mobile_sdk.embedded.webview.EmbeddedUpdatableContentProvider
 import cloud.mindbox.mobile_sdk.logger.mindboxLogE
@@ -804,15 +803,6 @@ internal class EmbeddedBlockContentController(
 
     private fun refreshMetricsSnapshot(current: EmbeddedContentProvider, content: InAppType.Embedded) {
         if (current !is EmbeddedUpdatableContentProvider) return
-        val applied = appliedContent
-        if (applied != null &&
-            applied.frequency == content.frequency &&
-            applied.tags == content.tags &&
-            applied.showWarnings() == content.showWarnings()
-        ) {
-            return
-        }
-        mindboxLogI("[EmbeddedBlock] Same winner ${content.inAppId}: its frequency, tags or show warnings changed, refreshing the snapshot")
         loggingRunCatching { current.refreshMetricsSnapshot(content) }
         appliedContent = content
     }

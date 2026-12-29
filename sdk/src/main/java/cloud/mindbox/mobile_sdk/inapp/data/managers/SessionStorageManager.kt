@@ -119,3 +119,6 @@ internal class SessionStorageManager(private val timeProvider: TimeProvider) {
         }
     }
 }
+
+internal fun SessionStorageManager.isLiveSession(sessionEpoch: SessionEpoch): Boolean =
+    !isSessionEnding && sessionEpoch == this.sessionEpoch

@@ -1,13 +1,16 @@
 package cloud.mindbox.mobile_sdk.authentication
 
 import io.mockk.verify
+import io.mockk.mockk
 import io.mockk.unmockkObject
 import io.mockk.runs
 import io.mockk.mockkObject
 import io.mockk.just
 import io.mockk.every
+import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.models.Milliseconds
+import cloud.mindbox.mobile_sdk.models.SessionEpoch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -35,12 +38,15 @@ class TicketManagerTest {
 
     private val backgroundEntryCount = MutableStateFlow(0)
 
+    private val sessionStorageManager = SessionStorageManager(mockk(relaxed = true))
+
     private val timeout = Milliseconds(2_000L)
 
     private fun TestScope.ticketManager() =
         TicketManager(
             resumedActivityState = { resumedActivityState },
             backgroundEntryCount = { backgroundEntryCount },
+            sessionStorageManager = sessionStorageManager,
             scope = { backgroundScope },
         )
 
@@ -200,7 +206,7 @@ class TicketManagerTest {
 
     @Test
     fun `without lifecycle state the provider is asked at once`() = runTest {
-        val manager = TicketManager(resumedActivityState = { null }, backgroundEntryCount = { null }, scope = { backgroundScope })
+        val manager = TicketManager(resumedActivityState = { null }, backgroundEntryCount = { null }, sessionStorageManager = sessionStorageManager, scope = { backgroundScope })
         manager.setProvider { request -> request.resolve("ticket") }
 
         assertEquals("ticket", manager.requestTicket(timeout).ticketOrNull())
@@ -263,6 +269,104 @@ class TicketManagerTest {
         requests[1].resolve(null)
 
         assertEquals(TicketResult.NoTicket, result.await())
+    }
+
+    @Test
+    fun `a request whose session ended while the app was away asks the provider nothing after the return`() = runTest {
+        val manager = ticketManager()
+        val calls = AtomicInteger()
+        manager.setProvider { calls.incrementAndGet() }
+        val result = async { manager.requestTicket(timeout) }
+        runCurrent()
+        awaitUntil { calls.get() == 1 }
+
+        goToBackground()
+        waitFor(100L)
+        sessionStorageManager.clearSessionData()
+        resumedActivityState.value = true
+
+        assertEquals(TicketResult.SessionEnded, result.await())
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `a request asks the provider nothing once its session is found over, before the new one begins`() = runTest {
+        val session = mockk<SessionStorageManager>()
+        every { session.sessionEpoch } returns SessionEpoch.FIRST
+        every { session.isSessionEnding } returns false
+        val manager = TicketManager({ resumedActivityState }, { backgroundEntryCount }, session, { backgroundScope })
+        val calls = AtomicInteger()
+        manager.setProvider { calls.incrementAndGet() }
+        val result = async { manager.requestTicket(timeout) }
+        runCurrent()
+        awaitUntil { calls.get() == 1 }
+
+        goToBackground()
+        waitFor(100L)
+        every { session.isSessionEnding } returns true
+        resumedActivityState.value = true
+
+        assertEquals(TicketResult.SessionEnded, result.await())
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `a failure dropped by a background entry is written to the log`() = runTest {
+        withLoggedWarnings { warnings ->
+            val manager = ticketManager()
+            val calls = AtomicInteger()
+            manager.setProvider { request ->
+                if (calls.incrementAndGet() > 1) return@setProvider request.resolve(null)
+                resumedActivityState.value = false
+                request.reject(IllegalStateException("backend is down"))
+            }
+            val result = async { manager.requestTicket(timeout) }
+            runCurrent()
+            awaitUntil { warnings.any { message -> "IllegalStateException: backend is down" in message } }
+            backgroundEntryCount.value++
+            waitFor(100L)
+            resumedActivityState.value = true
+
+            assertEquals(TicketResult.NoTicket, result.await())
+            assertEquals(2, calls.get())
+        }
+    }
+
+    @Test
+    fun `a failure reported after its request was dropped is written to the log`() = runTest {
+        withLoggedWarnings { warnings ->
+            val manager = ticketManager()
+            val calls = AtomicInteger()
+            val isCutOff = AtomicBoolean(false)
+            manager.setProvider { request ->
+                if (calls.incrementAndGet() > 1) return@setProvider request.resolve(null)
+                while (!isCutOff.get()) Thread.sleep(5L)
+                error("cut off in the background")
+            }
+            val result = async { manager.requestTicket(timeout) }
+            runCurrent()
+            awaitUntil { calls.get() == 1 }
+
+            goToBackground()
+            waitFor(100L)
+            isCutOff.set(true)
+            awaitUntil { warnings.any { message -> "IllegalStateException: cut off in the background" in message } }
+            resumedActivityState.value = true
+
+            assertEquals(TicketResult.NoTicket, result.await())
+        }
+    }
+
+    private suspend fun withLoggedWarnings(action: suspend (List<String>) -> Unit) {
+        val warnings = CopyOnWriteArrayList<String>()
+        mockkObject(MindboxLoggerImpl)
+        try {
+            every { MindboxLoggerImpl.i(any(), any()) } just runs
+            every { MindboxLoggerImpl.w(any(), any()) } answers { warnings.add(secondArg()) }
+            action(warnings)
+        } finally {
+            unmockkObject(MindboxLoggerImpl)
+        }
     }
 
     @Test
@@ -459,6 +563,7 @@ class TicketManagerTest {
                 if (isEntryPending.getAndSet(false)) goToBackground()
                 backgroundEntryCount
             },
+            sessionStorageManager = sessionStorageManager,
             scope = { backgroundScope },
         )
         val calls = AtomicInteger()

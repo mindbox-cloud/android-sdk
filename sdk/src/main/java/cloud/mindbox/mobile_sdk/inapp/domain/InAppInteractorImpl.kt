@@ -4,6 +4,7 @@ import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.abtests.InAppABTestLogic
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionState
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
+import cloud.mindbox.mobile_sdk.inapp.data.managers.isLiveSession
 import cloud.mindbox.mobile_sdk.inapp.domain.models.DisplayConditions
 import cloud.mindbox.mobile_sdk.inapp.domain.models.EmbeddedPlaceEvent
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.EmbeddedResolveOutcome
@@ -73,7 +74,7 @@ internal class InAppInteractorImpl(
         get() = sessionStorageManager.sessionEpoch
 
     override fun isLiveSession(sessionEpoch: SessionEpoch): Boolean =
-        !sessionStorageManager.isSessionEnding && sessionEpoch == sessionStorageManager.sessionEpoch
+        sessionStorageManager.isLiveSession(sessionEpoch)
 
     override fun listenSessionEpoch(): StateFlow<SessionEpoch> = sessionStorageManager.listenSessionEpoch()
 
@@ -191,6 +192,10 @@ internal class InAppInteractorImpl(
             .filter { candidate -> candidate.isShowableInPlace(placeSystemName) }
         val choice = chooseWithDynamicParams(placeSystemName, showable) {
             isRetryAfterSessionReset || sessionStorageManager.state === session
+        } ?: run {
+            logI("Place '$placeSystemName': the session has ended while the data was loading, the new session asks the place itself")
+            inAppFailureTracker.clearFailures()
+            return EmbeddedResolveOutcome.Empty(configVersion)
         }
         if (sessionStorageManager.state !== session && !isRetryAfterSessionReset) {
             return resolveAgainForNewSession(placeSystemName, "while its candidates were checked")
@@ -236,7 +241,7 @@ internal class InAppInteractorImpl(
         place: PlaceKey,
         showable: List<InApp>,
         isSessionLive: () -> Boolean,
-    ): PlaceChoice {
+    ): PlaceChoice? {
         val dataFailures = mutableListOf<Pair<InApp, DynamicParamsResult.Failed>>()
         for (candidate in showable) {
             if (!isSessionLive()) break
@@ -248,6 +253,7 @@ internal class InAppInteractorImpl(
                     logI("Place '$place': in-app ${candidate.id} got no data, trying the next candidate: ${result.description}")
                     dataFailures.add(candidate to result)
                 }
+                DynamicParamsResult.SessionEnded -> return null
             }
         }
         return PlaceChoice(winner = null, variant = null, dataFailures = dataFailures)
@@ -382,6 +388,10 @@ internal class InAppInteractorImpl(
                     errorDetails = result.description,
                     tags = tags,
                 )
+                null
+            }
+            DynamicParamsResult.SessionEnded -> {
+                logI("In-app ${inApp.id} was requested in a session that has ended, not showing it")
                 null
             }
         }

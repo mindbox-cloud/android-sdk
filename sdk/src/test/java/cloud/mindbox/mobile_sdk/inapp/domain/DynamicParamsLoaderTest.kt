@@ -3,6 +3,7 @@ package cloud.mindbox.mobile_sdk.inapp.domain
 import com.google.gson.JsonNull
 import cloud.mindbox.mobile_sdk.authentication.TicketManager
 import cloud.mindbox.mobile_sdk.authentication.TicketResult
+import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
 import cloud.mindbox.mobile_sdk.managers.GatewayManager
 import cloud.mindbox.mobile_sdk.models.Configuration
 import cloud.mindbox.mobile_sdk.models.InAppStub
@@ -40,8 +41,9 @@ internal class DynamicParamsLoaderTest {
     private val operationTimeout = Milliseconds(3_000L)
     private val fileTimeout = Milliseconds(3_000L)
     private var isFileCacheEnabled = true
+    private val sessionStorageManager = SessionStorageManager(mockk(relaxed = true))
     private val loader =
-        DynamicParamsLoader(ticketManager, gatewayManager, { isFileCacheEnabled }, operationTimeout, fileTimeout) { configuration }
+        DynamicParamsLoader(ticketManager, gatewayManager, { isFileCacheEnabled }, sessionStorageManager, operationTimeout, fileTimeout) { configuration }
 
     private val strategy = InAppStub.getByOperationStrategy(withTicket = true, ticketTimeout = Milliseconds(2_000L))
     private val rendered = """{"status":"Success","templatePersonalization":{"status":"Rendered","html":"<p>personal</p>"}}"""
@@ -75,6 +77,28 @@ internal class DynamicParamsLoaderTest {
             JsonParser.parseString(sentBody.captured),
         )
         assertFalse(strategy.body.has("customer"))
+    }
+
+    @Test
+    fun `a session that ended during the ticket request ends the load without its operation`() = runTest {
+        coEvery { ticketManager.requestTicket(any()) } coAnswers {
+            sessionStorageManager.clearSessionData()
+            TicketResult.SessionEnded
+        }
+
+        assertEquals(DynamicParamsResult.SessionEnded, loader.load(strategy))
+        coVerify(exactly = 0) { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `an answer of the operation that comes in another session is dropped`() = runTest {
+        coEvery { ticketManager.requestTicket(any()) } returns TicketResult.NoTicket
+        coEvery { gatewayManager.sendDynamicParamsOperation(any(), any(), any(), any()) } coAnswers {
+            sessionStorageManager.clearSessionData()
+            rendered
+        }
+
+        assertEquals(DynamicParamsResult.SessionEnded, loader.load(strategy))
     }
 
     @Test

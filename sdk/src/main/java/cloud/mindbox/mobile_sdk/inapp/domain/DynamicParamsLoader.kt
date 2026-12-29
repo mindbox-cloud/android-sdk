@@ -2,6 +2,8 @@ package cloud.mindbox.mobile_sdk.inapp.domain
 
 import cloud.mindbox.mobile_sdk.authentication.TicketManager
 import cloud.mindbox.mobile_sdk.authentication.TicketResult
+import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
+import cloud.mindbox.mobile_sdk.inapp.data.managers.isLiveSession
 import cloud.mindbox.mobile_sdk.inapp.domain.models.DynamicParamsLoadingStrategy
 import cloud.mindbox.mobile_sdk.logger.mindboxLogE
 import cloud.mindbox.mobile_sdk.logger.mindboxLogI
@@ -28,24 +30,34 @@ internal sealed interface DynamicParamsResult {
     ) : DynamicParamsResult
 
     data class Failed(val description: String, val isNetworkError: Boolean) : DynamicParamsResult
+
+    data object SessionEnded : DynamicParamsResult
 }
 
 internal class DynamicParamsLoader(
     private val ticketManager: TicketManager,
     private val gatewayManager: GatewayManager,
     private val isFileCacheEnabled: () -> Boolean,
+    private val sessionStorageManager: SessionStorageManager,
     private val operationTimeout: Milliseconds = DEFAULT_OPERATION_TIMEOUT,
     private val fileTimeout: Milliseconds = DEFAULT_FILE_TIMEOUT,
     private val configurationProvider: suspend () -> Configuration = { DbManager.listenConfigurations().first() },
 ) {
 
-    internal suspend fun load(strategy: DynamicParamsLoadingStrategy): DynamicParamsResult = when (strategy) {
-        is DynamicParamsLoadingStrategy.ByOperation -> loadByOperation(strategy)
-        is DynamicParamsLoadingStrategy.ByUrl -> loadByUrl(strategy)
-    }.also { result ->
+    internal suspend fun load(strategy: DynamicParamsLoadingStrategy): DynamicParamsResult {
+        val sessionEpoch = sessionStorageManager.sessionEpoch
+        val result = when (strategy) {
+            is DynamicParamsLoadingStrategy.ByOperation -> loadByOperation(strategy)
+            is DynamicParamsLoadingStrategy.ByUrl -> loadByUrl(strategy)
+        }
+        if (!sessionStorageManager.isLiveSession(sessionEpoch)) {
+            mindboxLogI("${strategy.source()}: the session has ended while its dynamic params were loading, dropping them")
+            return DynamicParamsResult.SessionEnded
+        }
         if (result is DynamicParamsResult.Loaded) {
             mindboxLogI("${strategy.source()} returned dynamic params: ${result.params.keys}")
         }
+        return result
     }
 
     private fun DynamicParamsLoadingStrategy.source(): String = when (this) {
@@ -57,6 +69,7 @@ internal class DynamicParamsLoader(
         runCatching {
             val configuration = configurationProvider()
             val ticketResult = if (strategy.withTicket) ticketManager.requestTicket(strategy.ticketTimeout) else TicketResult.NoTicket
+            if (ticketResult == TicketResult.SessionEnded) return DynamicParamsResult.SessionEnded
             withTimeoutOrNull(operationTimeout.interval.milliseconds) {
                 val response = gatewayManager.sendDynamicParamsOperation(
                     configuration = configuration,
@@ -108,12 +121,12 @@ internal class DynamicParamsLoader(
         is TicketResult.ProviderFailed ->
             listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_FAILED, details = error.javaClass.name))
         TicketResult.Timeout -> listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT))
-        is TicketResult.Received, TicketResult.NoTicket -> emptyList()
+        is TicketResult.Received, TicketResult.NoTicket, TicketResult.SessionEnded -> emptyList()
     }
 
     private fun DynamicParamsResult.withWarnings(warnings: List<InAppShowWarning>): DynamicParamsResult = when (this) {
         is DynamicParamsResult.Loaded -> copy(warnings = warnings)
-        is DynamicParamsResult.Failed -> this
+        is DynamicParamsResult.Failed, DynamicParamsResult.SessionEnded -> this
     }
 
     private fun DynamicParamsLoadingStrategy.ByOperation.paramsFrom(response: String): DynamicParamsResult {
