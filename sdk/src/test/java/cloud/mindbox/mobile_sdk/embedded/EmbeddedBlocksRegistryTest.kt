@@ -10,7 +10,6 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.EmbeddedReso
 import cloud.mindbox.mobile_sdk.inapp.domain.models.EmbeddedPlaceEvent
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppInteractor
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.PlaceShowReservation
-import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.managers.LifecycleManager
@@ -3240,7 +3239,7 @@ class EmbeddedBlocksRegistryTest {
 
         override fun setCovered(isCovered: Boolean) = Unit
 
-        override fun refreshMetricsSnapshot(frequency: Frequency, tags: Map<String, String>?) = Unit
+        override fun refreshMetricsSnapshot(content: InAppType.Embedded) = Unit
     }
 
     private fun liveBlock(

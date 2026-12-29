@@ -4,6 +4,7 @@ import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.abtests.InAppABTestLogic
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionState
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
+import cloud.mindbox.mobile_sdk.inapp.data.managers.isLiveSession
 import cloud.mindbox.mobile_sdk.inapp.domain.models.DisplayConditions
 import cloud.mindbox.mobile_sdk.inapp.domain.models.EmbeddedPlaceEvent
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.EmbeddedResolveOutcome
@@ -23,6 +24,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.InAppReposi
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.repositories.MobileConfigRepository
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency
 import cloud.mindbox.mobile_sdk.inapp.domain.models.InApp
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
 import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.gatedTags
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SEND_INAPP_TAGS_FEATURE
@@ -33,7 +35,6 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.withDynamicParams
 import cloud.mindbox.mobile_sdk.inapp.domain.models.withVariant
 import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
 import cloud.mindbox.mobile_sdk.logger.MindboxLog
-import cloud.mindbox.mobile_sdk.millisToTimeSpan
 import cloud.mindbox.mobile_sdk.models.ConfigVersion
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.logger.mindboxLogD
@@ -73,7 +74,7 @@ internal class InAppInteractorImpl(
         get() = sessionStorageManager.sessionEpoch
 
     override fun isLiveSession(sessionEpoch: SessionEpoch): Boolean =
-        !sessionStorageManager.isSessionEnding && sessionEpoch == sessionStorageManager.sessionEpoch
+        sessionStorageManager.isLiveSession(sessionEpoch)
 
     override fun listenSessionEpoch(): StateFlow<SessionEpoch> = sessionStorageManager.listenSessionEpoch()
 
@@ -191,6 +192,10 @@ internal class InAppInteractorImpl(
             .filter { candidate -> candidate.isShowableInPlace(placeSystemName) }
         val choice = chooseWithDynamicParams(placeSystemName, showable) {
             isRetryAfterSessionReset || sessionStorageManager.state === session
+        } ?: run {
+            logI("Place '$placeSystemName': the session has ended while the data was loading, the new session asks the place itself")
+            inAppFailureTracker.clearFailures()
+            return EmbeddedResolveOutcome.Empty(configVersion)
         }
         if (sessionStorageManager.state !== session && !isRetryAfterSessionReset) {
             return resolveAgainForNewSession(placeSystemName, "while its candidates were checked")
@@ -236,18 +241,19 @@ internal class InAppInteractorImpl(
         place: PlaceKey,
         showable: List<InApp>,
         isSessionLive: () -> Boolean,
-    ): PlaceChoice {
+    ): PlaceChoice? {
         val dataFailures = mutableListOf<Pair<InApp, DynamicParamsResult.Failed>>()
         for (candidate in showable) {
             if (!isSessionLive()) break
             val variant = candidate.embeddedVariantFor(place) ?: continue
             val strategy = variant.dynamicParamsStrategy() ?: return PlaceChoice(candidate, variant, dataFailures)
             when (val result = dynamicParamsLoader.load(strategy)) {
-                is DynamicParamsResult.Loaded -> return PlaceChoice(candidate, variant.withDynamicParams(result.params), dataFailures)
+                is DynamicParamsResult.Loaded -> return PlaceChoice(candidate, variant.withDynamicParams(result), dataFailures)
                 is DynamicParamsResult.Failed -> {
                     logI("Place '$place': in-app ${candidate.id} got no data, trying the next candidate: ${result.description}")
                     dataFailures.add(candidate to result)
                 }
+                DynamicParamsResult.SessionEnded -> return null
             }
         }
         return PlaceChoice(winner = null, variant = null, dataFailures = dataFailures)
@@ -371,7 +377,7 @@ internal class InAppInteractorImpl(
         val strategy = variant.dynamicParamsStrategy() ?: return inAppToShow
         return when (val result = dynamicParamsLoader.load(strategy)) {
             is DynamicParamsResult.Loaded -> {
-                val loaded = variant.withDynamicParams(result.params)
+                val loaded = variant.withDynamicParams(result)
                 InAppToShow(inApp.withVariant(variant, loaded), loaded)
             }
             is DynamicParamsResult.Failed -> {
@@ -382,6 +388,10 @@ internal class InAppInteractorImpl(
                     errorDetails = result.description,
                     tags = tags,
                 )
+                null
+            }
+            DynamicParamsResult.SessionEnded -> {
+                logI("In-app ${inApp.id} was requested in a session that has ended, not showing it")
                 null
             }
         }
@@ -495,12 +505,11 @@ internal class InAppInteractorImpl(
 
     override fun recordBlockShow(
         placeSystemName: PlaceKey,
-        inAppId: String,
+        show: InAppShowData,
         frequency: Frequency,
-        timeToDisplay: Milliseconds,
-        tags: Map<String, String>?,
         sessionEpoch: SessionEpoch,
     ): Boolean {
+        val inAppId = show.inAppId
         val isNewShow = withinLiveSession(sessionEpoch) { state ->
             if (state.embeddedLastShownByPlace.put(placeSystemName, inAppId) == inAppId) {
                 logI("Place '$placeSystemName': the block re-drew in-app $inAppId it already showed, nothing to report")
@@ -513,7 +522,7 @@ internal class InAppInteractorImpl(
             false
         }
         if (!isNewShow) return false
-        inAppRepository.sendInAppShown(inAppId, timeToDisplay.interval.millisToTimeSpan(), tags)
+        inAppRepository.sendInAppShown(show)
         return true
     }
 
@@ -522,13 +531,9 @@ internal class InAppInteractorImpl(
             if (isLiveSession(sessionEpoch)) action(sessionStorageManager.state) else null
         }
 
-    override fun saveShownInApp(
-        id: String,
-        timeStamp: Long,
-        timeToDisplay: String,
-        tags: Map<String, String>?
-    ) {
-        inAppRepository.sendInAppShown(id, timeToDisplay, tags)
+    override fun saveShownInApp(show: InAppShowData, timeStamp: Long) {
+        val id = show.inAppId
+        inAppRepository.sendInAppShown(show)
         val inApp = inAppRepository.getCurrentSessionInApps().firstOrNull { it.id == id }
             ?: run {
                 logI("No in-app with id $id in the current session to count a show for")

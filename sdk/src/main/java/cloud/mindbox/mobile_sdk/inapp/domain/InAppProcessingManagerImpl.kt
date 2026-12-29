@@ -176,9 +176,10 @@ internal class InAppProcessingManagerImpl(
                 mindboxLogD("Skipping inApp with id = ${inApp.id} due to targeting is false")
             }
             if (targetingCheck) {
-                val prepared = inApp.withLoadedDynamicParams(variant, tags, triggerEvent, dataFailuresByInAppId) ?: continue
+                val preparation = inApp.withLoadedDynamicParams(variant, tags, triggerEvent, dataFailuresByInAppId)
+                if (preparation == Preparation.NoData) continue
                 inAppFailureTracker.clearFailures()
-                return prepared
+                return (preparation as? Preparation.Ready)?.inApp
             }
         }
         dataFailuresByInAppId.forEach { (inAppId, failure) ->
@@ -193,24 +194,36 @@ internal class InAppProcessingManagerImpl(
         return null
     }
 
+    private sealed interface Preparation {
+        class Ready(val inApp: InApp) : Preparation
+
+        data object NoData : Preparation
+
+        data object SessionEnded : Preparation
+    }
+
     private suspend fun InApp.withLoadedDynamicParams(
         variant: InAppType,
         tags: Map<String, String>?,
         triggerEvent: InAppEventType,
         dataFailuresByInAppId: MutableMap<String, DataFailure>,
-    ): InApp? {
-        val strategy = variant.dynamicParamsStrategy() ?: return this
+    ): Preparation {
+        val strategy = variant.dynamicParamsStrategy() ?: return Preparation.Ready(this)
         if (id in dataFailuresByInAppId) {
             mindboxLogI("Skipping inApp with id = $id: it got no data earlier in this selection")
-            return null
+            return Preparation.NoData
         }
         if (triggerEvent == InAppEventType.AppStartup) releaseClientOperations()
         return when (val result = dynamicParamsLoader.load(strategy)) {
-            is DynamicParamsResult.Loaded -> withVariant(variant, variant.withDynamicParams(result.params))
+            is DynamicParamsResult.Loaded -> Preparation.Ready(withVariant(variant, variant.withDynamicParams(result)))
             is DynamicParamsResult.Failed -> {
                 mindboxLogI("Skipping inApp with id = $id: ${result.description}")
                 dataFailuresByInAppId[id] = DataFailure(result.description, tags)
-                null
+                Preparation.NoData
+            }
+            DynamicParamsResult.SessionEnded -> {
+                mindboxLogI("Stopping the selection at inApp with id = $id: its session has ended")
+                Preparation.SessionEnded
             }
         }
     }

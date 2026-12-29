@@ -1,5 +1,8 @@
 package cloud.mindbox.mobile_sdk.embedded
 
+import cloud.mindbox.mobile_sdk.inapp.domain.models.showWarnings
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
 import com.google.gson.JsonElement
 import android.app.Activity
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.PlaceShowReservation
@@ -157,7 +160,7 @@ class EmbeddedBlockContentControllerTest {
 
         override fun setCovered(isCovered: Boolean) = Unit
 
-        override fun refreshMetricsSnapshot(frequency: cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency, tags: Map<String, String>?) = Unit
+        override fun refreshMetricsSnapshot(content: InAppType.Embedded) = Unit
 
         override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) = onResult(DataPushOutcome.CONFIRMED)
     }
@@ -853,9 +856,9 @@ class EmbeddedBlockContentControllerTest {
         var snapshotTags: Map<String, String>? = null
         var builtPages = 0
         val updatableProvider = object : ReadyUpdatableProvider() {
-            override fun refreshMetricsSnapshot(frequency: cloud.mindbox.mobile_sdk.inapp.domain.models.Frequency, tags: Map<String, String>?) {
-                snapshotFrequency = frequency
-                snapshotTags = tags
+            override fun refreshMetricsSnapshot(content: InAppType.Embedded) {
+                snapshotFrequency = content.frequency
+                snapshotTags = content.tags
             }
         }
         val controller = EmbeddedBlockContentController(
@@ -879,6 +882,84 @@ class EmbeddedBlockContentControllerTest {
         assertEquals(changed.frequency, snapshotFrequency)
         assertEquals(mapOf("a" to "b"), snapshotTags)
         assertEquals(EmbeddedBlockState.Ready, states.last())
+    }
+
+    @Test
+    fun `the same data loaded again with other warnings refreshes them on the page before the new session's data`() {
+        val calls = mutableListOf<Any>()
+        val updatableProvider = object : ReadyUpdatableProvider() {
+            override fun refreshMetricsSnapshot(content: InAppType.Embedded) {
+                calls.add(content.showWarnings())
+            }
+
+            override fun refreshForSession(
+                params: Map<String, String>,
+                sessionEpoch: SessionEpoch,
+                selectionTime: Milliseconds,
+                dynamicParams: Map<String, JsonElement>?,
+                onResult: (DataPushOutcome) -> Unit,
+            ) {
+                calls.add(sessionEpoch)
+                onResult(DataPushOutcome.CONFIRMED)
+            }
+        }
+        val timeout = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT))
+        val layer = content.layers.single() as Layer.WebViewLayer
+        val contentWithWarnings = content.copy(layers = listOf(layer.copy(showWarnings = timeout)))
+        val controller = controller(providerFactory = { _, _ -> updatableProvider })
+        controller.start()
+
+        blocksRegistry.lastHandle?.onContentResolved(contentWithWarnings, placeAnswer(sessionEpoch = SessionEpoch(0L)))
+        blocksRegistry.lastHandle?.onContentResolved(content, placeAnswer(sessionEpoch = SessionEpoch(1L)))
+        blocksRegistry.lastHandle?.onContentResolved(contentWithWarnings, placeAnswer(sessionEpoch = SessionEpoch(2L)))
+
+        assertEquals(
+            listOf(emptyList<InAppShowWarning>(), SessionEpoch(1L), timeout, SessionEpoch(2L)),
+            calls,
+        )
+    }
+
+    @Test
+    fun `warnings of the ended session leave the page even when an earlier data push was confirmed after them`() {
+        val snapshots = mutableListOf<List<InAppShowWarning>>()
+        val refreshedSessions = mutableListOf<SessionEpoch>()
+        var confirmPush: ((DataPushOutcome) -> Unit)? = null
+        val updatableProvider = object : ReadyUpdatableProvider() {
+            override fun refreshMetricsSnapshot(content: InAppType.Embedded) {
+                snapshots.add(content.showWarnings())
+            }
+
+            override fun updateParams(params: Map<String, String>, dynamicParams: Map<String, JsonElement>?, onResult: (DataPushOutcome) -> Unit) {
+                confirmPush = onResult
+            }
+
+            override fun refreshForSession(
+                params: Map<String, String>,
+                sessionEpoch: SessionEpoch,
+                selectionTime: Milliseconds,
+                dynamicParams: Map<String, JsonElement>?,
+                onResult: (DataPushOutcome) -> Unit,
+            ) {
+                refreshedSessions.add(sessionEpoch)
+            }
+        }
+        val failed = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_FAILED))
+        val updatedLayer = (content.layers.single() as Layer.WebViewLayer).copy(params = mapOf("items" to "[]"))
+        val updated = content.copy(layers = listOf(updatedLayer))
+        val updatedWithWarnings = content.copy(layers = listOf(updatedLayer.copy(showWarnings = failed)))
+        val controller = controller(providerFactory = { _, _ -> updatableProvider })
+        controller.start()
+
+        blocksRegistry.lastHandle?.onContentResolved(content, placeAnswer(sessionEpoch = SessionEpoch(0L)))
+        blocksRegistry.lastHandle?.onContentResolved(updated, placeAnswer(sessionEpoch = SessionEpoch(0L)))
+        blocksRegistry.lastHandle?.onContentResolved(updatedWithWarnings, placeAnswer(sessionEpoch = SessionEpoch(0L)))
+        assertEquals(failed, snapshots.last())
+        confirmPush?.invoke(DataPushOutcome.CONFIRMED)
+        idleFor(Duration.ZERO)
+        blocksRegistry.lastHandle?.onContentResolved(updated, placeAnswer(sessionEpoch = SessionEpoch(1L)))
+
+        assertEquals(listOf(SessionEpoch(1L)), refreshedSessions)
+        assertEquals(emptyList<InAppShowWarning>(), snapshots.last())
     }
 
     @Test

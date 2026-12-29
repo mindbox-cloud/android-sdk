@@ -134,6 +134,10 @@ internal class LifecycleManager internal constructor(
 
     val hasResumedActivityState: StateFlow<Boolean> = activityResumedState.asStateFlow()
 
+    private val backgroundEntries = MutableStateFlow(0)
+
+    val backgroundEntryCount: StateFlow<Int> = backgroundEntries.asStateFlow()
+
     @get:MainThread
     val hasResumedActivity: Boolean
         get() = resumedActivities.isNotEmpty() || !isResumeTracked
@@ -284,6 +288,7 @@ internal class LifecycleManager internal constructor(
     private fun onMovedToBackground(): Unit = loggingRunCatching {
         mindboxLogI("onAppMovedToBackground")
         isAppInBackground = true
+        backgroundEntries.value++
         pendingVisit = false
         pendingSource = null
         pendingRequestUrl = null

@@ -1,5 +1,8 @@
 package cloud.mindbox.mobile_sdk.inapp.domain
 
+import cloud.mindbox.mobile_sdk.inapp.domain.models.showWarnings
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarningReason
+import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowWarning
 import kotlinx.coroutines.flow.flowOf
 import android.content.Context
 import cloud.mindbox.mobile_sdk.InitializeLock
@@ -354,6 +357,48 @@ internal class InAppProcessingManagerTest {
         verify(exactly = 0) { inAppFailureTracker.collectFailure(any(), any(), any(), any()) }
         verify(exactly = 1) { inAppFailureTracker.clearFailures() }
         verify(exactly = 0) { inAppFailureTracker.sendCollectedFailures() }
+    }
+
+    @Test
+    fun `the warnings of the load go with the in-app that was chosen by it`() = runTest {
+        val warnings = listOf(InAppShowWarning(InAppShowWarningReason.TICKET_PROVIDER_TIMEOUT))
+        coEvery { dynamicParamsLoader.load(strategy) } returns DynamicParamsResult.Loaded(personalParams, warnings)
+
+        val actualResult = inAppProcessingManager.chooseInAppToShow(listOf(personalizedInApp("personal")), event)
+
+        assertEquals(warnings, actualResult?.form?.variants?.single()?.showWarnings())
+    }
+
+    @Test
+    fun `an in-app without a strategy shown after a refused one carries no warnings`() = runTest {
+        coEvery { dynamicParamsLoader.load(strategy) } returns DynamicParamsResult.Failed("statusCode=400", isNetworkError = true)
+        val plain = InAppStub.getInApp().copy(
+            id = "plain",
+            targeting = InAppStub.getTargetingTrueNode(),
+            form = InAppStub.getInApp().form.copy(variants = listOf(InAppStub.getWebView().copy(inAppId = "plain"))),
+        )
+
+        val actualResult = inAppProcessingManager.chooseInAppToShow(listOf(personalizedInApp("personal"), plain), event)
+
+        assertEquals("plain", actualResult?.id)
+        assertEquals(emptyList<InAppShowWarning>(), actualResult?.form?.variants?.single()?.showWarnings())
+    }
+
+    @Test
+    fun `choose inApp to show stops at the candidate whose session ended and reports nothing`() = runTest {
+        coEvery { dynamicParamsLoader.load(strategy) } returnsMany listOf(
+            DynamicParamsResult.Failed("timeout", isNetworkError = true),
+            DynamicParamsResult.SessionEnded,
+        )
+        val inApps = listOf(personalizedInApp("first"), personalizedInApp("second"), personalizedInApp("third"))
+
+        val actualResult = inAppProcessingManager.chooseInAppToShow(inApps, event)
+
+        assertNull(actualResult)
+        coVerify(exactly = 2) { dynamicParamsLoader.load(strategy) }
+        verify(exactly = 0) { inAppFailureTracker.collectFailure(any(), any(), any(), any()) }
+        verify(exactly = 0) { inAppFailureTracker.sendCollectedFailures() }
+        verify(exactly = 1) { inAppFailureTracker.clearFailures() }
     }
 
     @Test

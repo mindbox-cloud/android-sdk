@@ -8,8 +8,25 @@ internal data class InAppShowRequest(
     @SerializedName("timeToDisplay")
     val timeToDisplay: String,
     @SerializedName("tags")
-    val tags: Map<String, String>?
+    val tags: Map<String, String>?,
+    @SerializedName("warnings")
+    val warnings: List<InAppShowWarning>? = null,
 )
+
+internal data class InAppShowWarning(
+    @SerializedName("reason")
+    val reason: InAppShowWarningReason,
+    @SerializedName("details")
+    val details: String? = null,
+)
+
+internal enum class InAppShowWarningReason {
+    @SerializedName("ticket_provider_failed")
+    TICKET_PROVIDER_FAILED,
+
+    @SerializedName("ticket_provider_timeout")
+    TICKET_PROVIDER_TIMEOUT,
+}
 
 internal data class InAppClickRequest(
     @SerializedName("inappId")

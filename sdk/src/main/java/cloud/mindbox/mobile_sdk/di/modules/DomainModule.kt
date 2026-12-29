@@ -62,12 +62,15 @@ internal fun DomainModule(
             ticketManager = ticketManager,
             gatewayManager = gatewayManager,
             isFileCacheEnabled = { webViewCachePolicy.isCacheEnabled },
+            sessionStorageManager = sessionStorageManager,
         )
     }
 
     override val ticketManager: TicketManager by lazy {
         TicketManager(
             resumedActivityState = { LifecycleManager.instance?.hasResumedActivityState },
+            backgroundEntryCount = { LifecycleManager.instance?.backgroundEntryCount },
+            sessionStorageManager = sessionStorageManager,
             scope = { Mindbox.mindboxScope },
         )
     }

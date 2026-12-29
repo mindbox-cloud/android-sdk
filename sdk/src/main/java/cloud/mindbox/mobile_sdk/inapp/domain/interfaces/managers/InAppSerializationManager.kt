@@ -1,5 +1,6 @@
 package cloud.mindbox.mobile_sdk.inapp.domain.interfaces.managers
 
+import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppShowData
 import cloud.mindbox.mobile_sdk.models.operation.request.InAppShowError
 
 internal interface InAppSerializationManager {
@@ -8,7 +9,7 @@ internal interface InAppSerializationManager {
 
     fun deserializeToShownInAppsMap(shownInApps: String): Map<String, List<Long>>
 
-    fun serializeToInAppShownActionString(inAppId: String, timeToDisplay: String, tags: Map<String, String>?): String
+    fun serializeToInAppShownActionString(show: InAppShowData): String
 
     fun serializeToInAppTargetingString(inAppId: String, tags: Map<String, String>?): String
 

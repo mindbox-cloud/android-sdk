@@ -803,10 +803,7 @@ internal class EmbeddedBlockContentController(
 
     private fun refreshMetricsSnapshot(current: EmbeddedContentProvider, content: InAppType.Embedded) {
         if (current !is EmbeddedUpdatableContentProvider) return
-        val applied = appliedContent
-        if (applied != null && applied.frequency == content.frequency && applied.tags == content.tags) return
-        mindboxLogI("[EmbeddedBlock] Same winner ${content.inAppId}: the config changed its frequency/tags, refreshing the snapshot")
-        loggingRunCatching { current.refreshMetricsSnapshot(content.frequency, content.tags) }
+        loggingRunCatching { current.refreshMetricsSnapshot(content) }
         appliedContent = content
     }
 
