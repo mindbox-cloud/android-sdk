@@ -230,8 +230,9 @@ class MindboxImageLoaderDefaultTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
-    fun `a gif cut inside its second frame still animates and is saved as it came`() {
-        val cutGif = gif.copyOf(110)
+    fun `a gif cut inside the header of its last frame still animates and is saved as it came`() {
+        val startOfFrame: Byte = 0x2C
+        val cutGif = gif.copyOf(gif.size - 1) + startOfFrame
 
         val image = loader.loadPushImage(context, messageWithImage(cutGif))
 

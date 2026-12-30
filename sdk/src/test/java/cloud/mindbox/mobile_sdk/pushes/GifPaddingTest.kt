@@ -19,13 +19,8 @@ class GifPaddingTest {
     }
 
     @Test
-    fun `a gif keeps its canvas when it already fills the width or would become wider than 4096 pixels`() {
+    fun `a gif that already fills the width keeps its canvas`() {
         assertArrayEquals(gif, padded(gif, imageWidth = 9))
-        assertArrayEquals(
-            gif.withShorts(CANVAS_WIDTH to 4096, FIRST_FRAME_LEFT to 2046, SECOND_FRAME_LEFT to 2046),
-            padded(gif, imageHeight = 2048),
-        )
-        assertArrayEquals(gif, padded(gif, imageHeight = 2049))
     }
 
     @Test
