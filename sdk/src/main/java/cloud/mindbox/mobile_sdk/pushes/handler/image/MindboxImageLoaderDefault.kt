@@ -58,7 +58,10 @@ internal class MindboxImageLoaderDefault(
         val deadline = TimeSource.Monotonic.markNow() + animationDeadline.interval.milliseconds
         val connection = openConnection(message) ?: return null
         return connection.getInputStream().buffered().use { input ->
-            if (canSystemAnimatePushImage && input.startsWithGifSignature()) {
+            val isAnimatedImage = canSystemAnimatePushImage && runCatching { input.startsWithGifSignature() }
+                .onFailure { MindboxLoggerImpl.w(this, "The image broke off in its first bytes, the push goes without it", it) }
+                .getOrElse { return@use null }
+            if (isAnimatedImage) {
                 loadAnimatedImage(context, connection, input, deadline)
             } else {
                 BitmapFactory.decodeStream(input)?.let(::PushImage)
