@@ -125,6 +125,18 @@ class MindboxImageLoaderDefaultTest {
     }
 
     @Test
+    fun `a download that breaks in its first bytes gives no image, not an error`() {
+        val url = serveOnce { output ->
+            output.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1000\r\n".toByteArray())
+            output.write("GIF".toByteArray())
+        }
+
+        val image = loader.loadPushImage(context, messageWithImageUrl(url))
+
+        assertNull(image)
+    }
+
+    @Test
     fun `a gif whose download hangs comes back as a still image at the deadline and leaves no file`() {
         val impatientLoader = MindboxImageLoaderDefault(animationDeadline = Milliseconds(1_000L))
         val url = serveOnce { output ->
