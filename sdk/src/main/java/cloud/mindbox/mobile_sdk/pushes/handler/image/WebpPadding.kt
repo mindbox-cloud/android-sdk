@@ -21,7 +21,7 @@ internal object WebpPadding : AnimatedImagePadding() {
 
     private fun ByteBuffer.frameLeftIndexes(): List<Int> {
         val indexes = mutableListOf<Int>()
-        val end = getInt(RIFF_SIZE_INDEX) + CHUNK_HEADER_SIZE
+        val end = minOf(getInt(RIFF_SIZE_INDEX) + CHUNK_HEADER_SIZE, limit())
         var index = FIRST_CHUNK_INDEX
         while (index < end) {
             if (getInt(index) == FRAME_CHUNK) indexes += index + CHUNK_HEADER_SIZE
