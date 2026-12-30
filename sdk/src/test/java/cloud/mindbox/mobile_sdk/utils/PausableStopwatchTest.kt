@@ -1,13 +1,13 @@
-package cloud.mindbox.mobile_sdk.embedded
+package cloud.mindbox.mobile_sdk.utils
 
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class EmbeddedBlockStopwatchTest {
+class PausableStopwatchTest {
 
     private var clock = Milliseconds(1_000L)
-    private val stopwatch = EmbeddedBlockStopwatch(now = { clock })
+    private val stopwatch = PausableStopwatch(now = { clock })
 
     private fun advance(by: Milliseconds) {
         clock = Milliseconds(clock.interval + by.interval)

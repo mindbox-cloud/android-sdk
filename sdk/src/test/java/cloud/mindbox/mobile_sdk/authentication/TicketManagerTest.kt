@@ -536,6 +536,36 @@ class TicketManagerTest {
     }
 
     @Test
+    fun `the waits for the app to return are tracked and the time of the requests is not`() = runTest {
+        var clock = 0L
+        val waits = AppReturnWaits(monotonicNow = { Milliseconds(clock) })
+        val manager = ticketManager()
+        val requests = CopyOnWriteArrayList<TicketRequest>()
+        manager.setProvider { request -> requests.add(request) }
+        resumedActivityState.value = false
+        val result = async(waits) { manager.requestTicket(timeout) }
+        runCurrent()
+
+        clock += 15_000L
+        resumedActivityState.value = true
+        runCurrent()
+        awaitUntil { requests.size == 1 }
+        clock += 300L
+        goToBackground()
+        waitFor(100L)
+        runCurrent()
+        clock += 20_000L
+        resumedActivityState.value = true
+        runCurrent()
+        awaitUntil { requests.size == 2 }
+        clock += 400L
+        requests[1].resolve("ticket")
+
+        assertEquals("ticket", result.await().ticketOrNull())
+        assertEquals(Milliseconds(700L), waits.excludedFrom(Milliseconds(clock)))
+    }
+
+    @Test
     fun `a request cancelled in the background never asks the provider again`() = runTest {
         val manager = ticketManager()
         val calls = AtomicInteger()

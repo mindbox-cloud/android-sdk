@@ -75,7 +75,7 @@ internal class InAppMessageViewDisplayerShowNowTest {
                     override val onInAppDismiss = dismiss
                     override val onInAppNotShown = OnInAppNotShown {}
                 },
-                onRenderStart = {},
+                renderTime = stubRenderTime(),
             )
             every { onClose() } just runs
         }
@@ -120,6 +120,7 @@ internal class InAppMessageViewDisplayerShowNowTest {
         displayer.showInAppMessageNow(
             inAppType = InAppStub.getModalWindow().copy(inAppId = inAppId),
             inAppActionCallbacks = noCallbacks,
+            renderTime = stubRenderTime(),
         )
         return onScreen()!!
     }
@@ -140,6 +141,7 @@ internal class InAppMessageViewDisplayerShowNowTest {
         displayer.showInAppMessageNow(
             inAppType = InAppStub.getModalWindow().copy(inAppId = "tapped-id"),
             inAppActionCallbacks = noCallbacks,
+            renderTime = stubRenderTime(),
         )
 
         verifyOrder {
@@ -160,6 +162,7 @@ internal class InAppMessageViewDisplayerShowNowTest {
         displayer.showInAppMessageNow(
             inAppType = InAppStub.getModalWindow().copy(inAppId = "tapped-id"),
             inAppActionCallbacks = noCallbacks,
+            renderTime = stubRenderTime(),
         )
 
         verifyOrder {
@@ -178,6 +181,7 @@ internal class InAppMessageViewDisplayerShowNowTest {
         displayer.showInAppMessageNow(
             inAppType = InAppStub.getModalWindow().copy(inAppId = "tapped-id"),
             inAppActionCallbacks = noCallbacks,
+            renderTime = stubRenderTime(),
         )
 
         verifyOrder {
@@ -200,6 +204,7 @@ internal class InAppMessageViewDisplayerShowNowTest {
         displayer.showInAppMessageNow(
             inAppType = InAppStub.getModalWindow().copy(inAppId = "tapped-id"),
             inAppActionCallbacks = callbacks,
+            renderTime = stubRenderTime(),
         )
 
         verify(exactly = 0) { dismiss.onDismiss() }
@@ -211,15 +216,17 @@ internal class InAppMessageViewDisplayerShowNowTest {
     @Test
     fun `the requested in-app reaches presentation on a real root`() {
         givenForegroundActivityWithRoot()
-        var rendered = false
+        var clock = 0L
+        val renderTime = stubRenderTime { clock }
 
         displayer.showInAppMessageNow(
             inAppType = InAppStub.getModalWindow().copy(inAppId = "tapped-id"),
             inAppActionCallbacks = noCallbacks,
-            onRenderStart = { rendered = true },
+            renderTime = renderTime,
         )
 
-        assertTrue(rendered)
+        clock = 500L
+        assertEquals(500L, renderTime.elapsed.interval)
         verify(exactly = 0) {
             failureTracker.sendFailure(any(), any(), match { details -> details.contains("currentRoot is null") }, any())
         }
@@ -232,12 +239,14 @@ internal class InAppMessageViewDisplayerShowNowTest {
         displayer.tryShowInAppMessage(
             inAppType = InAppStub.getModalWindow().copy(inAppId = "queued-id"),
             inAppActionCallbacks = noCallbacks,
+            renderTime = stubRenderTime(),
         )
         assertEquals(listOf("queued-id"), queuedInApps().map { it.inAppType.inAppId })
 
         displayer.showInAppMessageNow(
             inAppType = InAppStub.getModalWindow().copy(inAppId = "tapped-id"),
             inAppActionCallbacks = noCallbacks,
+            renderTime = stubRenderTime(),
         )
 
         assertTrue(queuedInApps().isEmpty())
@@ -281,6 +290,7 @@ internal class InAppMessageViewDisplayerShowNowTest {
         displayer.showInAppMessageNow(
             inAppType = InAppStub.getEmbedded().copy(inAppId = "embedded-id"),
             inAppActionCallbacks = noCallbacks,
+            renderTime = stubRenderTime(),
         )
 
         verify(exactly = 0) { failureTracker.sendFailure(any(), any(), any(), any()) }

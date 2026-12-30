@@ -3,6 +3,7 @@ package cloud.mindbox.mobile_sdk.inapp.domain
 import app.cash.turbine.test
 import cloud.mindbox.mobile_sdk.InitializeLock
 import cloud.mindbox.mobile_sdk.abtests.InAppABTestLogic
+import cloud.mindbox.mobile_sdk.authentication.AppReturnWaits
 import cloud.mindbox.mobile_sdk.inapp.data.managers.SessionStorageManager
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.InAppContentFetcher
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppInteractor
@@ -23,12 +24,14 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.InAppType
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.models.InAppEventType
 import cloud.mindbox.mobile_sdk.models.InAppStub
+import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.utils.TimeProvider
 import io.mockk.*
 import io.mockk.impl.annotations.MockK
 import io.mockk.impl.annotations.RelaxedMockK
 import io.mockk.junit4.MockKRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -279,6 +282,25 @@ class InAppInteractorImplTest {
             verify(exactly = 1) {
                 inAppRepository.saveTargetedInAppWithEvent(winner.id, InAppEventType.AppStartup.hashCode())
             }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `the prepared time of an event winner leaves out the waits for the app to return`() = runTest {
+        var clock = 0L
+        val winner = givenEventWinner(InAppStub.getWebView().copy(inAppId = "winner"))
+        every { timeProvider.monotonicMillis() } answers { Milliseconds(clock) }
+        every { timeProvider.monotonicElapsedSince(any()) } answers { Milliseconds(clock) }
+        coEvery { inAppProcessingManager.chooseInAppToShow(any(), any(), any()) } coAnswers {
+            clock += 300L
+            checkNotNull(currentCoroutineContext()[AppReturnWaits]).track { clock += 15_000L }
+            clock += 400L
+            winner
+        }
+
+        interactor.processEventAndConfig().test {
+            assertEquals(winner to Milliseconds(700L), awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
     }

@@ -1,8 +1,8 @@
-package cloud.mindbox.mobile_sdk.embedded
+package cloud.mindbox.mobile_sdk.utils
 
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 
-internal class EmbeddedBlockStopwatch(
+internal class PausableStopwatch(
     private val now: () -> Milliseconds,
 ) {
 

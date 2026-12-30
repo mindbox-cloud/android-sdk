@@ -1,12 +1,13 @@
 package cloud.mindbox.mobile_sdk.inapp.domain.models
 
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.InAppActionCallbacks
+import cloud.mindbox.mobile_sdk.utils.PausableStopwatch
 import com.google.gson.JsonElement
 
 internal data class InAppTypeWrapper<out T : InAppType>(
     val inAppType: T,
     val inAppActionCallbacks: InAppActionCallbacks,
-    val onRenderStart: () -> Unit,
+    val renderTime: PausableStopwatch,
     val tags: Map<String, String>? = null,
     val extraParams: Map<String, JsonElement> = emptyMap(),
     val isRequestedShow: Boolean = false,

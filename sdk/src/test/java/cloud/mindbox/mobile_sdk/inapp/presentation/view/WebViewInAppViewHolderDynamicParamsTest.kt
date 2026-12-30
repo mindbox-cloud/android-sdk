@@ -17,6 +17,7 @@ import cloud.mindbox.mobile_sdk.inapp.domain.models.Layer
 import cloud.mindbox.mobile_sdk.inapp.presentation.InAppCallback
 import cloud.mindbox.mobile_sdk.inapp.presentation.InAppWebViewCachePolicy
 import cloud.mindbox.mobile_sdk.inapp.presentation.MindboxView
+import cloud.mindbox.mobile_sdk.inapp.presentation.stubRenderTime
 import cloud.mindbox.mobile_sdk.inapp.webview.WebViewController
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.managers.DbManager
@@ -134,7 +135,7 @@ class WebViewInAppViewHolderDynamicParamsTest {
             wrapper = InAppTypeWrapper(
                 inAppType = webView.copy(inAppId = "inapp-id", layers = listOf(layer)),
                 inAppActionCallbacks = inAppActionCallbacks,
-                onRenderStart = {},
+                renderTime = stubRenderTime(),
             ),
             controller = InAppViewHolder.InAppController {
                 closeCount++

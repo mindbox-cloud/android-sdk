@@ -165,8 +165,8 @@ internal class InAppMessageViewDisplayerImplTest {
         val duplicate = CountingCallbacks()
         val inApp = InAppStub.getInApp().form.variants.first()
 
-        displayer.tryShowInAppMessage(inApp, first, {}, null)
-        displayer.tryShowInAppMessage(inApp, duplicate, {}, null)
+        displayer.tryShowInAppMessage(inApp, first, stubRenderTime(), null)
+        displayer.tryShowInAppMessage(inApp, duplicate, stubRenderTime(), null)
 
         assertEquals(0, first.notShown)
         assertEquals(1, duplicate.notShown)
@@ -175,7 +175,7 @@ internal class InAppMessageViewDisplayerImplTest {
     @Test
     fun `closing the in-app discards the queue and tells every queued candidate`() {
         val queued = CountingCallbacks()
-        displayer.tryShowInAppMessage(InAppStub.getInApp().form.variants.first(), queued, {}, null)
+        displayer.tryShowInAppMessage(InAppStub.getInApp().form.variants.first(), queued, stubRenderTime(), null)
 
         val closeInApp = InAppMessageViewDisplayerImpl::class.java.getDeclaredMethod("closeInApp")
         closeInApp.isAccessible = true
@@ -191,7 +191,7 @@ internal class InAppMessageViewDisplayerImplTest {
         every { holder.wrapper } returns InAppTypeWrapper(
             inAppType = InAppStub.getInApp().form.variants.first(),
             inAppActionCallbacks = callbacks,
-            onRenderStart = {},
+            renderTime = stubRenderTime(),
         )
         displayer.setPrivateField("currentHolder", holder)
 
@@ -211,7 +211,7 @@ internal class InAppMessageViewDisplayerImplTest {
         every { restoredHolder.wrapper } returns InAppTypeWrapper(
             inAppType = InAppStub.getInApp().form.variants.first(),
             inAppActionCallbacks = callbacks,
-            onRenderStart = {},
+            renderTime = stubRenderTime(),
         )
         displayer.setPrivateField("pausedHolder", restoredHolder)
 
@@ -225,20 +225,20 @@ internal class InAppMessageViewDisplayerImplTest {
         val presented = CountingCallbacks()
         val queued = CountingCallbacks()
         val pausedCallbacks = CountingCallbacks()
-        displayer.tryShowInAppMessage(InAppStub.getInApp().form.variants.first(), queued, {}, null)
+        displayer.tryShowInAppMessage(InAppStub.getInApp().form.variants.first(), queued, stubRenderTime(), null)
 
         val holder = mockk<InAppViewHolder<*>>(relaxed = true)
         every { holder.wrapper } returns InAppTypeWrapper(
             inAppType = InAppStub.getInApp().form.variants.first(),
             inAppActionCallbacks = presented,
-            onRenderStart = {},
+            renderTime = stubRenderTime(),
         )
         every { holder.onClose() } throws IllegalStateException("teardown blew up")
         val paused = mockk<InAppViewHolder<*>>(relaxed = true)
         every { paused.wrapper } returns InAppTypeWrapper(
             inAppType = InAppStub.getInApp().form.variants.first(),
             inAppActionCallbacks = pausedCallbacks,
-            onRenderStart = {},
+            renderTime = stubRenderTime(),
         )
         displayer.setPrivateField("currentHolder", holder)
         displayer.setPrivateField("pausedHolder", paused)

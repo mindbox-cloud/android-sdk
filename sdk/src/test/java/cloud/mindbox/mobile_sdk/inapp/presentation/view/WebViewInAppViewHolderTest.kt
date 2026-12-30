@@ -1,6 +1,9 @@
 package cloud.mindbox.mobile_sdk.inapp.presentation.view
 
+import cloud.mindbox.mobile_sdk.inapp.presentation.stubRenderTime
+import cloud.mindbox.mobile_sdk.models.operation.request.FailureReason
 import cloud.mindbox.mobile_sdk.utils.setMindboxScope
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
@@ -9,8 +12,11 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import cloud.mindbox.mobile_sdk.Mindbox
 import android.app.Application
+import android.net.Uri
 import android.os.Looper
 import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
@@ -103,7 +109,7 @@ class WebViewInAppViewHolderTest {
             wrapper = InAppTypeWrapper(
                 inAppType = InAppStub.getWebView().copy(inAppId = "inapp-id"),
                 inAppActionCallbacks = inAppActionCallbacks,
-                onRenderStart = {},
+                renderTime = stubRenderTime(),
             ),
             controller = InAppViewHolder.InAppController {
                 closeCount++
@@ -429,5 +435,157 @@ class WebViewInAppViewHolderTest {
         verify(exactly = 1) {
             MindboxLoggerImpl.w(any(), "Dropping a page message that reached WebView In-App inapp-id after it was closed")
         }
+    }
+
+    private val mindboxView = object : MindboxView {
+        override val container: ViewGroup = FrameLayout(application)
+        override val backPressRegistrar: BackPressRegistrar = this@WebViewInAppViewHolderTest.backPressRegistrar
+
+        override fun requestPermission() = Unit
+    }
+
+    private fun holdPageHtml(): CompletableDeferred<String> {
+        val html = CompletableDeferred<String>()
+        coEvery { gatewayManager.fetchWebViewContent(any(), any()) } coAnswers { html.await() }
+        return html
+    }
+
+    private fun idleFor(millis: Long) = shadowOf(Looper.getMainLooper()).idleFor(millis, TimeUnit.MILLISECONDS)
+
+    private fun verifyTimedOut(description: String) {
+        verify(exactly = 1) {
+            inAppFailureTracker.sendFailure("inapp-id", FailureReason.WEBVIEW_LOAD_FAILED, match { details -> description in details }, any())
+        }
+        assertEquals(1, closeCount)
+    }
+
+    private fun verifyStillWaiting() {
+        verify(exactly = 0) { inAppFailureTracker.sendFailure(any(), any(), any(), any()) }
+        assertEquals(0, closeCount)
+    }
+
+    @Test
+    fun `a page whose HTML does not arrive in 7 seconds is closed with a failure`() {
+        holdPageHtml()
+        holder.show(mindboxView)
+
+        idleFor(6_900)
+        verifyStillWaiting()
+        idleFor(200)
+
+        verifyTimedOut("Page HTML was not fetched within 7s.")
+    }
+
+    @Test
+    fun `the 7 seconds cover the HTML and the page together`() {
+        val html = holdPageHtml()
+        holder.show(mindboxView)
+        idleFor(5_000)
+        html.complete("<html>inapp</html>")
+        await { shadowOf(shownWebView()).lastLoadDataWithBaseURL != null }
+
+        idleFor(1_800)
+        verifyStillWaiting()
+        idleFor(300)
+
+        verifyTimedOut("Page did not send init within 7s.")
+    }
+
+    @Test
+    fun `the background does not time the page out and the return gives it the whole 7 seconds again`() {
+        showAndAwaitPageLoad()
+        idleFor(5_000)
+
+        holder.onStop()
+        idleFor(60_000)
+        verifyStillWaiting()
+
+        holder.reattach(mindboxView)
+        idleFor(6_900)
+        verifyStillWaiting()
+        idleFor(200)
+        verifyTimedOut("Page did not send init within 7s.")
+    }
+
+    @Test
+    fun `HTML that arrives in the background does not start the wait for init`() {
+        val html = holdPageHtml()
+        holder.show(mindboxView)
+        holder.onStop()
+        html.complete("<html>inapp</html>")
+        await { shadowOf(shownWebView()).lastLoadDataWithBaseURL != null }
+
+        idleFor(60_000)
+
+        verifyStillWaiting()
+    }
+
+    @Test
+    fun `a return from a dialog that did not stop the screen does not start the 7 seconds over`() {
+        showAndAwaitPageLoad()
+        idleFor(5_000)
+
+        holder.reattach(mindboxView)
+        idleFor(2_100)
+
+        verifyTimedOut("Page did not send init within 7s.")
+    }
+
+    @Test
+    fun `a page that sent init in the background is not timed out after the return`() {
+        showAndAwaitPageLoad()
+        holder.onStop()
+        postFromPage(action = "init", id = "init-1")
+
+        holder.reattach(mindboxView)
+        idleFor(60_000)
+
+        verify(exactly = 1) { inAppActionCallbacks.onInAppShown.onShown() }
+        verifyStillWaiting()
+    }
+
+    @Test
+    fun `the no-cache retry gives the page the whole 7 seconds again`() {
+        every { webViewCachePolicy.isCacheEnabled } returns true
+        showAndAwaitPageLoad()
+        idleFor(5_000)
+
+        failScriptWithHttpError()
+        idleFor(6_900)
+        verifyStillWaiting()
+        idleFor(200)
+
+        verifyTimedOut("no-cache retry attempted: true")
+    }
+
+    @Test
+    fun `the no-cache retry made in the background waits for the return`() {
+        every { webViewCachePolicy.isCacheEnabled } returns true
+        showAndAwaitPageLoad()
+        holder.onStop()
+
+        failScriptWithHttpError()
+        idleFor(60_000)
+        verifyStillWaiting()
+
+        holder.reattach(mindboxView)
+        idleFor(7_100)
+        verifyTimedOut("no-cache retry attempted: true")
+    }
+
+    private fun shownWebView(): WebView {
+        val field = WebViewInAppViewHolder::class.java.getDeclaredField("webViewController")
+        field.isAccessible = true
+        return (field.get(holder) as WebViewController).view as WebView
+    }
+
+    private fun failScriptWithHttpError() {
+        val request = mockk<WebResourceRequest>(relaxed = true) {
+            every { url } returns Uri.parse("https://mobile-static.mindbox.ru/tracker.js")
+            every { isForMainFrame } returns false
+        }
+        val response = mockk<WebResourceResponse>(relaxed = true) { every { statusCode } returns 404 }
+        shadowOf(webView).webViewClient.onReceivedHttpError(webView, request, response)
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }

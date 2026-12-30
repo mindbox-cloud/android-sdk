@@ -17,4 +17,12 @@ internal class WebViewInitTimeoutDescriptionTest {
             WebViewInAppViewHolder.initTimeoutDescription(readyCheckFailure = "no-native-bridge")
         )
     }
+
+    @Test
+    fun `a page whose HTML never arrived is told apart from a page that never sent init`() {
+        assertEquals(
+            "Page HTML was not fetched within 7s.",
+            WebViewInAppViewHolder.initTimeoutDescription(readyCheckFailure = null, isContentFetched = false)
+        )
+    }
 }

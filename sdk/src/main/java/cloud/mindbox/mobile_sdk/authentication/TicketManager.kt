@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -83,7 +84,8 @@ internal class TicketManager(
         val resumed = resumedActivityState() ?: return
         if (resumed.value) return
         mindboxLogI("Ticket requested: waiting for the app to resume")
-        resumed.first { isResumed -> isResumed }
+        val awaitResumed: suspend () -> Unit = { resumed.first { isResumed -> isResumed } }
+        currentCoroutineContext()[AppReturnWaits]?.track(awaitResumed) ?: awaitResumed()
     }
 
     private suspend fun askUntilBackground(provider: TicketProvider, timeout: Milliseconds): TicketResult? {

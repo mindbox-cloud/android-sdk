@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.MainThread
 import cloud.mindbox.mobile_sdk.Mindbox
+import cloud.mindbox.mobile_sdk.authentication.AppReturnWaits
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.EmbeddedResolveOutcome
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.InAppInteractor
 import cloud.mindbox.mobile_sdk.inapp.domain.interfaces.interactors.PlaceShowReservation
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.lang.ref.WeakReference
 
@@ -149,6 +151,7 @@ internal class EmbeddedBlocksRegistryImpl(
     }
 
     private val resolvingPlaces = mutableMapOf<PlaceKey, PassInFlight>()
+    private val returnWaitsByPlace = mutableMapOf<PlaceKey, AppReturnWaits>()
 
     private val answeredPasses = mutableMapOf<PlaceKey, AnsweredPass>()
 
@@ -379,6 +382,7 @@ internal class EmbeddedBlocksRegistryImpl(
         placesAwaitingNewSession.remove(place)
         placesAwaitingReturnCheck.remove(place)
         placesAwaitingResumedScreen.remove(place)
+        returnWaitsByPlace.remove(place)
         inAppInteractor.releasePlaceShow(place)
     }
 
@@ -420,14 +424,19 @@ internal class EmbeddedBlocksRegistryImpl(
         resolvingPlaces[place] = inFlight
         val triggerEvent = pass.trigger
         val isByOperation = triggerEvent != null && !pass.includesNonOperation
-        val requestedAt = pass.renewal?.takeIf { renewal -> renewal.sessionEpoch == sessionEpoch }?.tick ?: monotonicNow()
+        val renewedAt = pass.renewal?.takeIf { renewal -> renewal.sessionEpoch == sessionEpoch }?.tick
+        val requestedAt = renewedAt ?: monotonicNow()
+        val returnWaits = returnWaitsByPlace[place]?.takeIf { renewedAt != null } ?: AppReturnWaits(monotonicNow)
+        returnWaitsByPlace[place] = returnWaits
         val job = scopeProvider().launch(start = CoroutineStart.LAZY) {
             val resolved = try {
                 Result.success(
-                    inAppInteractor.selectInAppForPlace(
-                        place,
-                        triggerEvent ?: InAppEventType.EmbeddedPlaceRequested(place)
-                    )
+                    withContext(returnWaits) {
+                        inAppInteractor.selectInAppForPlace(
+                            place,
+                            triggerEvent ?: InAppEventType.EmbeddedPlaceRequested(place)
+                        )
+                    }
                 )
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -435,7 +444,8 @@ internal class EmbeddedBlocksRegistryImpl(
                 mindboxLogW("[EmbeddedBlock] Resolving place '$place' failed: $error")
                 Result.failure(error)
             }
-            val selectionTime = Milliseconds(monotonicNow().interval - requestedAt.interval)
+            val elapsed = Milliseconds(monotonicNow().interval - requestedAt.interval)
+            val selectionTime = returnWaits.excludedFrom(elapsed, since = requestedAt)
             runOnMain {
                 val answered = AnsweredPass(sessionEpoch, inFlight.isTriggered, resolved.getOrNull()?.configVersion)
                 inFlight.answer = answered
