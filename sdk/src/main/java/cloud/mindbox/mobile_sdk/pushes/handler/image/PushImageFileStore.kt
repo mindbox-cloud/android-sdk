@@ -23,9 +23,9 @@ internal object PushImageFileStore {
     private const val AUTHORITY_SUFFIX = ".mindbox.pushimages"
     private val staleAfter = Milliseconds(3_600_000L)
 
-    fun save(context: Context, input: InputStream): File {
+    fun save(context: Context, input: InputStream, fileExtension: String): File {
         val directory = File(context.cacheDir, DIRECTORY).apply { mkdirs() }
-        val file = File(directory, "${UUID.randomUUID()}.gif")
+        val file = File(directory, "${UUID.randomUUID()}.$fileExtension")
         return runCatching {
             file.outputStream().use { output -> input.copyWithinLimit(output) }
             file

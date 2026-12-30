@@ -33,6 +33,8 @@ import java.io.File
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
@@ -45,6 +47,7 @@ class MindboxImageLoaderDefaultTest {
     private val loader = MindboxImageLoaderDefault()
     private val pushImagesDirectory = File(context.cacheDir, "mindbox_push_images")
     private val gif = twoFramesGif
+    private val webp = twoFramesWebp
     private val originalSdk = Build.VERSION.SDK_INT
 
     @Before
@@ -238,6 +241,58 @@ class MindboxImageLoaderDefaultTest {
 
         assertNotNull(image?.animatedImageUri)
         assertArrayEquals(cutGif, savedFiles().single().readBytes())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `a square animated webp keeps its first frame and a content uri to the file with transparent sides`() {
+        val image = loader.loadPushImage(context, messageWithImage(webp))
+
+        val file = savedFiles().single()
+        assertNotNull(image?.bitmap)
+        assertEquals(PushImageFileStore.uriFor(context, file), image?.animatedImageUri)
+        assertEquals("webp", file.extension)
+        assertEquals(listOf(0, 0) + List(8) { Color.RED } + listOf(0, 0, 0), firstRowOfPixels(file))
+    }
+
+    @Test
+    fun `an animated webp whose first frame starts or ends above 10 MiB comes back as a still image and leaves no file`() {
+        val riffSizeIndex = 4
+        val profileSizeIndex = 34
+        val profileStart = 38
+        val profileEnd = 42
+        val tenMebibytes = 10_485_760
+        val elevenMebibytes = 11_534_336
+
+        listOf(tenMebibytes - profileStart, elevenMebibytes).forEach { profileSize ->
+            val start = webp.copyOf(profileStart)
+            ByteBuffer.wrap(start).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(riffSizeIndex, webp.size - 8 - 4 + profileSize)
+                .putInt(profileSizeIndex, profileSize)
+            val heavyWebp = start + ByteArray(profileSize) + webp.copyOfRange(profileEnd, webp.size)
+
+            val image = loader.loadPushImage(context, messageWithImage(heavyWebp))
+
+            assertStillImageWithoutFile(image)
+        }
+    }
+
+    @Test
+    fun `an animated webp that starts late and hangs after its first frame comes back at once as a still image`() {
+        val impatientLoader = MindboxImageLoaderDefault(animationDeadline = Milliseconds(200L))
+        val endOfFirstFrame = 104
+        val url = serveOnce { output ->
+            Thread.sleep(300L)
+            output.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".toByteArray())
+            output.write(webp.copyOf(endOfFirstFrame))
+            output.flush()
+            Thread.sleep(60_000L)
+        }
+
+        val (image, elapsed) = measureTimedValue { impatientLoader.loadPushImage(context, messageWithImageUrl(url)) }
+
+        assertStillImageWithoutFile(image)
+        assertTrue("The push waited for $elapsed", elapsed < 20.seconds)
     }
 
     private fun setSdk(sdkInt: Int) = ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdkInt)
