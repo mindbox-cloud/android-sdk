@@ -18,6 +18,7 @@ internal fun InputStream.readWebpToEndOfFirstFrame(limit: Int): ByteArray? {
     runCatching {
         image.write(readNBytes(FILE_HEADER_SIZE))
         do {
+            if (image.size() + CHUNK_HEADER_SIZE > limit) return null
             val chunkHeader = readNBytes(CHUNK_HEADER_SIZE)
             image.write(chunkHeader)
             val chunkSize = ByteBuffer.wrap(chunkHeader).order(ByteOrder.LITTLE_ENDIAN).getInt(CHUNK_SIZE_INDEX)
