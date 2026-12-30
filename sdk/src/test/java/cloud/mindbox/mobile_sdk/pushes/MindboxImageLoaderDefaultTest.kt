@@ -256,20 +256,25 @@ class MindboxImageLoaderDefaultTest {
     }
 
     @Test
-    fun `an animated webp whose first frame ends above 10 MiB comes back as a still image and leaves no file`() {
+    fun `an animated webp whose first frame starts or ends above 10 MiB comes back as a still image and leaves no file`() {
         val riffSizeIndex = 4
         val profileSizeIndex = 34
+        val profileStart = 38
         val profileEnd = 42
+        val tenMebibytes = 10_485_760
         val elevenMebibytes = 11_534_336
-        val start = webp.copyOf(profileSizeIndex + 4)
-        ByteBuffer.wrap(start).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(riffSizeIndex, webp.size - 8 - 4 + elevenMebibytes)
-            .putInt(profileSizeIndex, elevenMebibytes)
-        val heavyWebp = start + ByteArray(elevenMebibytes) + webp.copyOfRange(profileEnd, webp.size)
 
-        val image = loader.loadPushImage(context, messageWithImage(heavyWebp))
+        listOf(tenMebibytes - profileStart, elevenMebibytes).forEach { profileSize ->
+            val start = webp.copyOf(profileStart)
+            ByteBuffer.wrap(start).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(riffSizeIndex, webp.size - 8 - 4 + profileSize)
+                .putInt(profileSizeIndex, profileSize)
+            val heavyWebp = start + ByteArray(profileSize) + webp.copyOfRange(profileEnd, webp.size)
 
-        assertStillImageWithoutFile(image)
+            val image = loader.loadPushImage(context, messageWithImage(heavyWebp))
+
+            assertStillImageWithoutFile(image)
+        }
     }
 
     @Test
