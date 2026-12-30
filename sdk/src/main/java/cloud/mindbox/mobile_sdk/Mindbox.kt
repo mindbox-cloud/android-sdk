@@ -29,6 +29,7 @@ import cloud.mindbox.mobile_sdk.models.operation.response.OperationResponseBase
 import cloud.mindbox.mobile_sdk.pushes.*
 import cloud.mindbox.mobile_sdk.pushes.handler.MindboxMessageHandler
 import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageFailureHandler
+import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageFileLoader
 import cloud.mindbox.mobile_sdk.pushes.handler.image.MindboxImageLoader
 import cloud.mindbox.mobile_sdk.repository.MindboxPreferences
 import cloud.mindbox.mobile_sdk.services.BackgroundWorkManager
@@ -130,6 +131,8 @@ public object Mindbox : MindboxLog {
      *  - cancellationStrategy
      * See [MindboxImageFailureHandler] for more information.
      *
+     * To load images with your own library, implement [MindboxImageLoader],
+     * or extend [MindboxImageFileLoader] if animated images have to play on Android 14 and later.
      *
      * Example:
      *
@@ -151,6 +154,7 @@ public object Mindbox : MindboxLog {
      *  }
      *
      * @see MindboxImageLoader
+     * @see MindboxImageFileLoader
      * @see MindboxImageFailureHandler
      * @see handleRemoteMessage
      */
