@@ -24,6 +24,38 @@ class GifPaddingTest {
     }
 
     @Test
+    fun `sides end at a canvas 4096 pixels wide, the widest one the system animates`() {
+        assertArrayEquals(
+            gif.withShorts(CANVAS_WIDTH to 4096, FIRST_FRAME_LEFT to 2046, SECOND_FRAME_LEFT to 2046),
+            padded(gif, imageHeight = 1025, areaWidth = 400),
+        )
+    }
+
+    @Test
+    fun `sides of a tall gif end where its canvas takes as much memory as 4096x2690`() {
+        assertArrayEquals(
+            gif.withShorts(CANVAS_WIDTH to 2048, FIRST_FRAME_LEFT to 1022, SECOND_FRAME_LEFT to 1022),
+            padded(gif, imageHeight = 5380),
+        )
+    }
+
+    @Test
+    fun `a gif without its end mark, with a stray byte there or cut inside its last frame gets the same sides`() {
+        val damagedGifs = listOf(
+            gif.copyOf(gif.size - 1),
+            gif.copyOf().also { it[it.lastIndex] = 0 },
+            gif.copyOf(gif.size - 3),
+        )
+
+        damagedGifs.forEach { damagedGif ->
+            assertArrayEquals(
+                damagedGif.withShorts(CANVAS_WIDTH to 8, FIRST_FRAME_LEFT to 2, SECOND_FRAME_LEFT to 2),
+                padded(damagedGif),
+            )
+        }
+    }
+
+    @Test
     fun `the canvas is rounded up, so the system has no height to crop`() {
         assertArrayEquals(
             gif.withShorts(CANVAS_WIDTH to 9, FIRST_FRAME_LEFT to 2, SECOND_FRAME_LEFT to 2),
