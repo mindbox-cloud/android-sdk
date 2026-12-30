@@ -7,10 +7,13 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.os.Build
 import androidx.annotation.RequiresApi
+import cloud.mindbox.mobile_sdk.R
 import cloud.mindbox.mobile_sdk.logger.MindboxLoggerImpl
 import cloud.mindbox.mobile_sdk.models.Milliseconds
 import cloud.mindbox.mobile_sdk.pushes.MindboxRemoteMessage
 import cloud.mindbox.mobile_sdk.pushes.handler.MessageHandlingState
+import cloud.mindbox.mobile_sdk.utils.getImageHeightInPixels
+import cloud.mindbox.mobile_sdk.utils.imageWidthInPixels
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
@@ -62,7 +65,7 @@ internal class MindboxImageLoaderDefault(
                 .onFailure { MindboxLoggerImpl.w(this, "The image broke off in its first bytes, the push goes without it", it) }
                 .getOrElse { return@use null }
             if (isAnimatedImage) {
-                loadAnimatedImage(context, connection, input, deadline)
+                loadAnimatedImage(context, message, connection, input, deadline)
             } else {
                 BitmapFactory.decodeStream(input)?.let(::PushImage)
             }
@@ -89,6 +92,7 @@ internal class MindboxImageLoaderDefault(
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun loadAnimatedImage(
         context: Context,
+        message: MindboxRemoteMessage,
         connection: URLConnection,
         input: InputStream,
         deadline: TimeMark,
@@ -96,7 +100,8 @@ internal class MindboxImageLoaderDefault(
         val recording = RecordingInputStream(input, limit = PushImageFileStore.MAX_BYTES + 1)
         val firstFrame = BitmapFactory.decodeStream(recording) ?: return null
         val animatedImageUri = runCatching {
-            val file = connection.disconnectingAt(deadline) { PushImageFileStore.save(context, recording.replay()) }
+            val downloaded = connection.disconnectingAt(deadline) { PushImageFileStore.save(context, recording.replay()) }
+            val file = fitIntoPush(context, message, firstFrame, downloaded)
             runCatching {
                 file.requireSystemAnimates()
                 PushImageFileStore.uriFor(context, file)
@@ -111,6 +116,27 @@ internal class MindboxImageLoaderDefault(
             decoder.setTargetSize(1, 1)
         }
         if (drawable !is AnimatedImageDrawable) throw IOException("The system sees one frame in the file")
+    }
+
+    private fun fitIntoPush(
+        context: Context,
+        message: MindboxRemoteMessage,
+        firstFrame: Bitmap,
+        file: File,
+    ): File {
+        if (!context.resources.getBoolean(R.bool.mindbox_use_central_inside_notification_scale)) return file
+        return runCatching {
+            val gif = file.readBytes()
+            val hasNewSides = GifPadding.addTransparentSides(
+                gif = gif,
+                imageWidth = firstFrame.width,
+                imageHeight = firstFrame.height,
+                areaWidth = imageWidthInPixels,
+                areaHeight = getImageHeightInPixels(message.pushActions.isNotEmpty(), message.title.length),
+            )
+            if (hasNewSides) PushImageFileStore.save(context, gif.inputStream()).also { file.delete() } else file
+        }.onFailure { MindboxLoggerImpl.w(this, "GIF keeps its proportions, the system may crop it", it) }
+            .getOrDefault(file)
     }
 
     private fun <T> URLConnection.disconnectingAt(deadline: TimeMark, block: () -> T): T {
