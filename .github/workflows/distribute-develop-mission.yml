@@ -11,6 +11,9 @@ on:
     paths-ignore:
       - .github/**
       - "**/*.md"
+      - "**/src/test/**"
+      - "**/src/androidTest/**"
+      - example/**
 
 permissions:
   contents: read
