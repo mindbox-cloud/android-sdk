@@ -1,0 +1,3 @@
+# Android API keys of the example and the test app, from google-services.json: such keys ship in every APK. The files are gone from develop, the commits stay in history.
+5e685352683e0d8a43f14c2b2c5f7d39e5495757:app/google-services.json:gcp-api-key:23
+ed2b67394e581e26b565c6bf54926ac944198796:google-services.json:gcp-api-key:23

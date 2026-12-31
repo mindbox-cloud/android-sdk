@@ -14,6 +14,7 @@ on:
       - "**/src/test/**"
       - "**/src/androidTest/**"
       - example/**
+      - .gitleaksignore
 
 permissions:
   contents: read
